@@ -1,0 +1,1732 @@
+import { BigQuery } from "@google-cloud/bigquery";
+import {
+  CovenantSnapshot,
+  BridgeRow,
+  DrilldownRow,
+  DrilldownResponse,
+  KPIListingRow,
+  KPIListingResponse,
+  AgreementSnapshotRow,
+  AgreementTimelineResponse,
+} from "@/types";
+
+// ─── Client ────────────────────────────────────────────────────────────────────
+
+const PROJECT_ID = process.env.BQ_PROJECT_ID ?? "raylo-production";
+const LOCATION = process.env.BQ_LOCATION ?? "EU";
+const MAX_BYTES = process.env.BQ_MAX_BYTES ?? "5000000000"; // 5 GB safety cap
+
+function getBQClient(): BigQuery {
+  // Supports GOOGLE_APPLICATION_CREDENTIALS (file path) or
+  // GOOGLE_CREDENTIALS (inline JSON) automatically via the SDK.
+  return new BigQuery({ projectId: PROJECT_ID });
+}
+
+async function runQuery<T>(sql: string, params?: Record<string, unknown>): Promise<T[]> {
+  const bq = getBQClient();
+  const [rows] = await bq.query({
+    query: sql,
+    params,
+    location: LOCATION,
+    maximumBytesBilled: MAX_BYTES,
+  });
+  return rows as T[];
+}
+
+// ─── Tables ────────────────────────────────────────────────────────────────────
+
+const COV_TABLE = "`raylo-production.finance.quilam_concentration_covenants`";
+const PPR_TABLE = "`raylo-production.finance.quilam_ppr_daily_snapshot`";
+
+/** Shared bridge classification CASE expression — used by both queryBridge and queryBridgeDrilldown */
+const BRIDGE_CATEGORY_CASE = `
+  CASE
+    WHEN d1.agreement_number IS NULL AND d2.agreement_started_date >= @date1 AND d2.settled_date IS NULL AND d2.advance_rate = 1
+      THEN 'Origination - Eligible'
+    WHEN d1.agreement_number IS NULL AND d2.agreement_started_date >= @date1 AND d2.settled_date IS NULL AND d2.advance_rate = 0 AND d2.for_business = TRUE
+      THEN 'Ineligible Origination - SME'
+    WHEN d1.agreement_number IS NULL AND d2.agreement_started_date >= @date1 AND d2.settled_date IS NULL AND d2.advance_rate = 0 AND (d2.for_business = FALSE OR d2.for_business IS NULL) AND d2.non_enrolment_exclusion_flag = 1
+      THEN 'Ineligible Origination - Non-SME Mandatory Enrolment'
+    WHEN d1.agreement_number IS NULL AND d2.agreement_started_date >= @date1 AND d2.settled_date IS NULL AND d2.advance_rate = 0
+      THEN 'Ineligible Origination - Other'
+    WHEN d1.agreement_number IS NULL AND d2.agreement_started_date >= @date1 AND d2.settled_date IS NOT NULL
+      THEN 'Cooling-off Cancellation'
+    WHEN d1.agreement_number IS NULL AND d2.agreement_started_date < @date1 AND d2.advance_rate = 1
+      THEN 'Newly Eligible'
+    WHEN d1.agreement_number IS NULL AND d2.agreement_started_date < @date1
+      THEN 'Newly Eligible - Ineligible'
+    WHEN d1.agreement_number IS NOT NULL AND d1.settled_date IS NULL AND d2.settled_date IS NOT NULL AND d2.agreement_started_date < @date1
+      THEN 'Other Cancellation'
+    WHEN d1.agreement_number IS NOT NULL AND d2.settled_date IS NULL AND d2.advance_rate > d1.advance_rate AND d1.settled_date IS NOT NULL
+      THEN 'Cure - Settled Date Removal'
+    WHEN d1.agreement_number IS NOT NULL AND d2.settled_date IS NULL AND d2.advance_rate > d1.advance_rate
+      THEN 'Cure'
+    WHEN d1.agreement_number IS NOT NULL AND d2.settled_date IS NULL AND d2.advance_rate < d1.advance_rate
+      THEN 'Increase in Ineligibles'
+    WHEN d1.agreement_number IS NOT NULL AND d1.settled_date IS NULL AND d2.settled_date IS NULL
+      AND ROUND(COALESCE(d1.advance_rate,0),4) = ROUND(COALESCE(d2.advance_rate,0),4)
+      AND d2.agreement_started_date < @date1
+      THEN 'Amortisation Backbook'
+    WHEN d1.agreement_number IS NOT NULL AND d1.settled_date IS NULL AND d2.settled_date IS NULL
+      AND ROUND(COALESCE(d1.advance_rate,0),4) = ROUND(COALESCE(d2.advance_rate,0),4)
+      AND d2.agreement_started_date >= @date1
+      THEN 'Amortisation Month N'
+    WHEN d1.agreement_number IS NOT NULL AND d1.settled_date IS NULL AND d2.settled_date IS NOT NULL
+      AND d2.agreement_started_date >= @date1
+      THEN 'Cooling-off Cancellation'
+    ELSE 'No Movement'
+  END AS bridge_category`;
+
+// ─── 1. Covenant Summary ───────────────────────────────────────────────────────
+
+export async function queryCovSummary(days: number): Promise<CovenantSnapshot[]> {
+  const sql = `
+    SELECT
+      c._snapshot_date,
+      c.total_fundable_opb,
+      c.total_discounted_rv,
+      c.sme_fundable,
+      c.largest_vendor,
+      c.c_pct, c.e_pct, c.a_pct, c.b_pct, c.f_pct, c.g_pct, c.h_pct,
+      c.i_pct, c.j_pct, c.k_pct, c.l_pct, c.m_pct, c.n_pct, c.o_pct,
+      c.p_pct, c.q_pct, c.r_pct, c.s_pct,
+      bb.bb_limit_retained,
+      bb.bb_limit_assetco,
+      ie.retained_total_ineligible,
+      ie.assetco_total_ineligible
+    FROM ${COV_TABLE} c
+    LEFT JOIN (
+      SELECT _snapshot_date,
+        ROUND(SUM(borrowing_base_limit_retained_receivables), 2) AS bb_limit_retained,
+        ROUND(SUM(borrowing_base_limit_assetco_receivables), 2) AS bb_limit_assetco
+      FROM ${PPR_TABLE}
+      WHERE fundable_receivable_flag = 1
+      GROUP BY _snapshot_date
+    ) bb ON c._snapshot_date = bb._snapshot_date
+    LEFT JOIN (
+      SELECT _snapshot_date,
+        ROUND(SUM(CASE WHEN retained_receivable = 1 THEN total_ineligible_balance ELSE 0 END), 2) AS retained_total_ineligible,
+        ROUND(SUM(CASE WHEN assetco_receivable = 1 THEN total_ineligible_balance ELSE 0 END), 2) AS assetco_total_ineligible
+      FROM ${PPR_TABLE}
+      GROUP BY _snapshot_date
+    ) ie ON c._snapshot_date = ie._snapshot_date
+    WHERE c._snapshot_date >= DATE_SUB(CURRENT_DATE(), INTERVAL @days DAY)
+    ORDER BY c._snapshot_date DESC
+    LIMIT @days
+  `;
+
+  const rows = await runQuery<Record<string, unknown>>(sql, { days });
+
+  return rows.map((r) => ({
+    _snapshot_date: formatDate(r._snapshot_date),
+    total_fundable_opb: toNumber(r.total_fundable_opb),
+    total_discounted_rv: toNumber(r.total_discounted_rv),
+    sme_fundable: toNumber(r.sme_fundable),
+    largest_vendor: String(r.largest_vendor),
+    c_pct: toNumber(r.c_pct),
+    e_pct: toNumber(r.e_pct),
+    a_pct: toNumber(r.a_pct),
+    b_pct: toNumber(r.b_pct),
+    f_pct: toNumber(r.f_pct),
+    g_pct: toNumber(r.g_pct),
+    h_pct: toNumber(r.h_pct),
+    i_pct: toNumber(r.i_pct),
+    j_pct: toNumber(r.j_pct),
+    k_pct: toNumber(r.k_pct),
+    l_pct: toNumber(r.l_pct),
+    m_pct: toNumber(r.m_pct),
+    n_pct: toNumber(r.n_pct),
+    o_pct: toNumber(r.o_pct),
+    p_pct: toNumber(r.p_pct),
+    q_pct: toNumber(r.q_pct),
+    r_pct: toNumber(r.r_pct),
+    s_pct: toNumber(r.s_pct),
+    bb_limit_retained: toNumber(r.bb_limit_retained),
+    bb_limit_assetco: toNumber(r.bb_limit_assetco),
+    retained_total_ineligible: toNumber(r.retained_total_ineligible),
+    assetco_total_ineligible: toNumber(r.assetco_total_ineligible),
+  }));
+}
+
+// ─── 2. Covenant Drilldown ─────────────────────────────────────────────────────
+
+const DRILLDOWN_COLUMNS = `
+  agreement_number,
+  customer_number,
+  transunion_score,
+  asset_category,
+  merchant_name,
+  display_name,
+  for_business,
+  fundable_receivables_balance,
+  ROUND(borrowing_base_limit_retained_receivables + borrowing_base_limit_assetco_receivables, 2) AS total_bbl,
+  advance_rate
+`;
+
+function getDrilldownFilter(covenant: string): string {
+  switch (covenant) {
+    case "A": return "fundable_receivable_flag = 1 AND transunion_score < 550";
+    case "B": return "fundable_receivable_flag = 1 AND transunion_score < 570";
+    case "C": return "fundable_receivable_flag = 1 AND merchant_name = (SELECT merchant_name FROM top_vendor)";
+    case "E": return "fundable_receivable_flag = 1"; // All fundable — LTV is a ratio computed externally
+    case "F": return "fundable_receivable_flag = 1 AND asset_category != 'Phone'";
+    case "G": return "fundable_receivable_flag = 1"; // All fundable — shows discounted_residual_value
+    case "H": return "fundable_receivable_flag = 1 AND exception_receivable_flag = 1";
+    case "I": return "fundable_receivable_flag = 1 AND fpc_provider != 'MTR'";
+    case "J": return "fundable_receivable_flag = 1 AND qualifying_equipment_type_flag = 1";
+    case "K": return "fundable_receivable_flag = 1 AND qualifying_equipment_type_flag = 1 AND transunion_score < 600";
+    case "L": return "fundable_receivable_flag = 1 AND loan_term_months = 1";
+    case "M": return "fundable_receivable_flag = 1 AND asset_category = 'Console'";
+    case "N": return "fundable_receivable_flag = 1 AND asset_category = 'TV'";
+    case "O": return "fundable_receivable_flag = 1 AND for_business = TRUE";
+    case "P": return "fundable_receivable_flag = 1 AND for_business = TRUE AND transunion_score < 585";
+    case "Q": return "fundable_receivable_flag = 1 AND for_business = TRUE AND transunion_score < 600";
+    case "R": return "fundable_receivable_flag = 1 AND for_business = TRUE AND (transunion_score < 600 OR customer_number IN (SELECT customer_number FROM deal_counts WHERE deal_count > 5))";
+    case "S": return "fundable_receivable_flag = 1 AND for_business = TRUE AND customer_number IN (SELECT customer_number FROM deal_counts WHERE deal_count > 5)";
+    default: return "fundable_receivable_flag = 1";
+  }
+}
+
+function needsDealCountCTE(covenant: string): boolean {
+  return covenant === "R" || covenant === "S";
+}
+
+function needsTopVendorCTE(covenant: string): boolean {
+  return covenant === "C";
+}
+
+export async function queryDrilldown(covenant: string, date: string): Promise<DrilldownResponse> {
+  const ctes: string[] = [];
+
+  if (needsTopVendorCTE(covenant)) {
+    ctes.push(`
+      top_vendor AS (
+        SELECT merchant_name
+        FROM ${PPR_TABLE}
+        WHERE _snapshot_date = @date AND fundable_receivable_flag = 1 AND merchant_name != 'Raylo'
+        GROUP BY merchant_name
+        ORDER BY SUM(fundable_receivables_balance) DESC
+        LIMIT 1
+      )
+    `);
+  }
+
+  if (needsDealCountCTE(covenant)) {
+    ctes.push(`
+      deal_counts AS (
+        SELECT customer_number, COUNT(*) AS deal_count
+        FROM ${PPR_TABLE}
+        WHERE _snapshot_date = @date AND fundable_receivable_flag = 1 AND for_business = TRUE
+        GROUP BY customer_number
+      )
+    `);
+  }
+
+  const ctePrefix = ctes.length > 0 ? `WITH ${ctes.join(",\n")}` : "";
+  const filter = getDrilldownFilter(covenant);
+
+  const sql = `
+    ${ctePrefix}
+    SELECT ${DRILLDOWN_COLUMNS}
+    FROM ${PPR_TABLE}
+    WHERE _snapshot_date = @date AND ${filter}
+    ORDER BY fundable_receivables_balance DESC
+  `;
+
+  const rows = await runQuery<Record<string, unknown>>(sql, { date });
+
+  const drilldownRows: DrilldownRow[] = rows.map((r) => ({
+    agreement_number: String(r.agreement_number),
+    customer_number: String(r.customer_number),
+    transunion_score: r.transunion_score != null ? toNumber(r.transunion_score) : null,
+    asset_category: String(r.asset_category),
+    merchant_name: String(r.merchant_name),
+    display_name: String(r.display_name),
+    for_business: Boolean(r.for_business),
+    fundable_receivables_balance: toNumber(r.fundable_receivables_balance),
+    total_bbl: toNumber(r.total_bbl),
+    advance_rate: r.advance_rate != null ? toNumber(r.advance_rate) : 0,
+  }));
+
+  const totalBalance = drilldownRows.reduce((sum, r) => sum + r.fundable_receivables_balance, 0);
+
+  return {
+    covenant,
+    date,
+    rows: drilldownRows,
+    totalCount: drilldownRows.length,
+    totalBalance,
+  };
+}
+
+// ─── 3. Borrowing Base Bridge ──────────────────────────────────────────────────
+
+export async function queryBridge(date1: string, date2: string): Promise<BridgeRow[]> {
+  const sql = `
+    WITH
+      d1 AS (
+        SELECT * FROM ${PPR_TABLE} WHERE _snapshot_date = @date1
+      ),
+      d2 AS (
+        SELECT * FROM ${PPR_TABLE} WHERE _snapshot_date = @date2
+      ),
+      combined AS (
+        SELECT
+          COALESCE(d2.agreement_number, d1.agreement_number) AS agreement_number,
+          COALESCE(d2.agreement_started_date, d1.agreement_started_date) AS agreement_started_date,
+          d1.settled_date AS settled_d1, d2.settled_date AS settled_d2,
+          COALESCE(d2.principal_net_total_due, 0) AS principal,
+          d2.for_business, d2.non_enrolment_exclusion_flag,
+          COALESCE(d1.advance_rate, 0) AS ar1, COALESCE(d2.advance_rate, 0) AS ar2,
+          COALESCE(d1.borrowing_base_limit_retained_receivables, 0) AS bbl_ret_d1,
+          COALESCE(d1.borrowing_base_limit_assetco_receivables, 0) AS bbl_ac_d1,
+          COALESCE(d2.borrowing_base_limit_retained_receivables, 0) AS bbl_ret_d2,
+          COALESCE(d2.borrowing_base_limit_assetco_receivables, 0) AS bbl_ac_d2,
+          COALESCE(d1.borrowing_base_limit_retained_receivables, 0) + COALESCE(d1.borrowing_base_limit_assetco_receivables, 0) AS old_bbl,
+          COALESCE(d2.borrowing_base_limit_retained_receivables, 0) + COALESCE(d2.borrowing_base_limit_assetco_receivables, 0) AS new_bbl,
+          CASE WHEN d1.agreement_number IS NULL THEN TRUE ELSE FALSE END AS is_new,
+          ${BRIDGE_CATEGORY_CASE}
+        FROM d2
+        FULL OUTER JOIN d1 ON d2.agreement_number = d1.agreement_number
+      )
+
+    -- BRIDGE WATERFALL
+    SELECT 1 AS sort, 'Opening BBL' AS line,
+      ROUND(SUM(bbl_ret_d1), 2) AS retained_bbl, ROUND(SUM(bbl_ac_d1), 2) AS assetco_bbl,
+      ROUND(SUM(old_bbl), 2) AS total_bbl, NULL AS cnt, NULL AS avg_bbl
+    FROM combined
+    UNION ALL
+    SELECT 2, '(+) Month N Originations', NULL, NULL, ROUND(SUM(principal), 2), COUNT(*), ROUND(AVG(principal), 2)
+    FROM combined WHERE is_new AND agreement_started_date >= @date1
+    UNION ALL
+    SELECT 3, '(-) Cooling-off Cancellations', NULL, NULL, -ROUND(SUM(principal), 2), COUNT(*), ROUND(AVG(principal), 2)
+    FROM combined WHERE bridge_category = 'Cooling-off Cancellation'
+    UNION ALL
+    SELECT 4, '(-) Other Cancellations', NULL, NULL, ROUND(SUM(new_bbl - old_bbl), 2), COUNT(*), ROUND(AVG(old_bbl), 2)
+    FROM combined WHERE bridge_category = 'Other Cancellation'
+    UNION ALL
+    SELECT 5, '(-) Amortisation Backbook', NULL, NULL, ROUND(SUM(new_bbl - old_bbl), 2), COUNT(*), ROUND(AVG(new_bbl - old_bbl), 2)
+    FROM combined WHERE bridge_category = 'Amortisation Backbook'
+    UNION ALL
+    SELECT 6, '(-) Amortisation Month N Cohort', NULL, NULL, ROUND(SUM(new_bbl - principal), 2), COUNT(*), NULL
+    FROM combined WHERE bridge_category = 'Origination - Eligible'
+    UNION ALL
+    SELECT 7, '(-) Ineligible Originations', NULL, NULL, -ROUND(SUM(principal), 2), COUNT(*), ROUND(AVG(principal), 2)
+    FROM combined WHERE bridge_category IN ('Ineligible Origination - SME', 'Ineligible Origination - Other', 'Ineligible Origination - Non-SME Mandatory Enrolment')
+    UNION ALL
+    SELECT 8, '    SME Ineligible', NULL, NULL, -ROUND(SUM(principal), 2), COUNT(*), NULL
+    FROM combined WHERE bridge_category = 'Ineligible Origination - SME'
+    UNION ALL
+    SELECT 9, '    Other Ineligible', NULL, NULL, -ROUND(SUM(principal), 2), COUNT(*), NULL
+    FROM combined WHERE bridge_category = 'Ineligible Origination - Other'
+    UNION ALL
+    SELECT 10, '    Non-SME Mandatory Enrolment', NULL, NULL, -ROUND(SUM(principal), 2), COUNT(*), NULL
+    FROM combined WHERE bridge_category = 'Ineligible Origination - Non-SME Mandatory Enrolment'
+    UNION ALL
+    SELECT 11, '(+) Decrease in Ineligibles (cures)', NULL, NULL, ROUND(SUM(new_bbl - old_bbl), 2), COUNT(*), ROUND(AVG(new_bbl), 2)
+    FROM combined WHERE bridge_category IN ('Cure', 'Cure - Settled Date Removal')
+    UNION ALL
+    SELECT 12, '    Cures from settled date removal', NULL, NULL, ROUND(SUM(new_bbl - old_bbl), 2), COUNT(*), NULL
+    FROM combined WHERE bridge_category = 'Cure - Settled Date Removal'
+    UNION ALL
+    SELECT 13, '(-) Increase in Ineligibles', NULL, NULL, ROUND(SUM(new_bbl - old_bbl), 2), COUNT(*), ROUND(AVG(old_bbl), 2)
+    FROM combined WHERE bridge_category = 'Increase in Ineligibles'
+    UNION ALL
+    SELECT 14, '(+) Newly Eligible (Not Month N)', NULL, NULL, ROUND(SUM(new_bbl), 2), COUNT(*), NULL
+    FROM combined WHERE bridge_category = 'Newly Eligible'
+    UNION ALL
+    SELECT 15, 'Closing BBL', ROUND(SUM(bbl_ret_d2), 2), ROUND(SUM(bbl_ac_d2), 2), ROUND(SUM(new_bbl), 2), NULL, NULL
+    FROM combined
+    -- COUNTS
+    UNION ALL SELECT 21, 'Month N Originations', NULL, NULL, NULL, COUNT(*), NULL FROM combined WHERE is_new AND agreement_started_date >= @date1
+    UNION ALL SELECT 22, 'Live Book (no settled)', NULL, NULL, NULL, COUNT(*), NULL FROM combined WHERE is_new AND agreement_started_date >= @date1 AND settled_d2 IS NULL
+    UNION ALL SELECT 23, 'Total Cancellations', NULL, NULL, NULL, COUNT(*), NULL FROM combined WHERE bridge_category IN ('Cooling-off Cancellation', 'Other Cancellation')
+    UNION ALL SELECT 24, 'Cures', NULL, NULL, NULL, COUNT(*), NULL FROM combined WHERE bridge_category IN ('Cure', 'Cure - Settled Date Removal')
+    UNION ALL SELECT 25, 'Defaults', NULL, NULL, NULL, COUNT(*), NULL FROM combined WHERE bridge_category = 'Increase in Ineligibles'
+    UNION ALL SELECT 26, 'Cooling-off Cancellations', NULL, NULL, NULL, COUNT(*), NULL FROM combined WHERE bridge_category = 'Cooling-off Cancellation'
+    -- AVERAGES
+    UNION ALL SELECT 31, 'Avg. Origination (BBL)', NULL, NULL, ROUND(AVG(new_bbl), 2), NULL, NULL FROM combined WHERE bridge_category = 'Origination - Eligible'
+    UNION ALL SELECT 32, 'Avg. Amortisation (BBL)', NULL, NULL, ROUND(AVG(new_bbl - old_bbl), 2), NULL, NULL FROM combined WHERE bridge_category = 'Amortisation Backbook'
+    UNION ALL SELECT 33, 'Avg. Cancellation (BBL)', NULL, NULL, ROUND(AVG(old_bbl), 2), NULL, NULL FROM combined WHERE bridge_category = 'Other Cancellation'
+    UNION ALL SELECT 34, 'Avg. Cure (BBL)', NULL, NULL, ROUND(AVG(new_bbl), 2), NULL, NULL FROM combined WHERE bridge_category IN ('Cure', 'Cure - Settled Date Removal')
+    UNION ALL SELECT 35, 'Avg. Default (BBL)', NULL, NULL, ROUND(AVG(old_bbl), 2), NULL, NULL FROM combined WHERE bridge_category = 'Increase in Ineligibles'
+    UNION ALL SELECT 36, 'Avg. Cooling-off', NULL, NULL, ROUND(AVG(principal), 2), NULL, NULL FROM combined WHERE bridge_category = 'Cooling-off Cancellation'
+    UNION ALL SELECT 37, 'Cooling-off %', NULL, NULL, ROUND(SAFE_DIVIDE((SELECT COUNT(*) FROM combined WHERE bridge_category = 'Cooling-off Cancellation'),(SELECT COUNT(*) FROM combined WHERE bridge_category IN ('Cooling-off Cancellation', 'Other Cancellation'))) * 100, 2), NULL, NULL
+    ORDER BY sort
+  `;
+
+  const rows = await runQuery<Record<string, unknown>>(sql, { date1, date2 });
+
+  return rows.map((r) => ({
+    sort: toNumber(r.sort),
+    line: String(r.line),
+    retained_bbl: r.retained_bbl != null ? toNumber(r.retained_bbl) : null,
+    assetco_bbl: r.assetco_bbl != null ? toNumber(r.assetco_bbl) : null,
+    total_bbl: r.total_bbl != null ? toNumber(r.total_bbl) : null,
+    cnt: r.cnt != null ? toNumber(r.cnt) : null,
+    avg_bbl: r.avg_bbl != null ? toNumber(r.avg_bbl) : null,
+  }));
+}
+
+// ─── 4. Available Dates ────────────────────────────────────────────────────────
+
+export async function queryDates(): Promise<string[]> {
+  const sql = `
+    SELECT DISTINCT _snapshot_date
+    FROM ${COV_TABLE}
+    ORDER BY _snapshot_date DESC
+  `;
+  const rows = await runQuery<Record<string, unknown>>(sql);
+  return rows.map((r) => formatDate(r._snapshot_date));
+}
+
+// ─── 5. KPI Agreement Listing ──────────────────────────────────────────────────
+
+const KPI_LISTING_COLUMNS = `
+  agreement_number,
+  customer_number,
+  transunion_score,
+  asset_category,
+  merchant_name,
+  display_name,
+  for_business,
+  fundable_receivables_balance,
+  ROUND(borrowing_base_limit_retained_receivables, 2) AS bbl_retained,
+  ROUND(borrowing_base_limit_assetco_receivables, 2) AS bbl_assetco,
+  ROUND(borrowing_base_limit_retained_receivables + borrowing_base_limit_assetco_receivables, 2) AS bbl_total,
+  ROUND(discounted_residual_value, 2) AS discounted_rv,
+  advance_rate
+`;
+
+function getKPIFilter(kpiKey: string): string {
+  switch (kpiKey) {
+    case "total_fundable_opb":       return "fundable_receivable_flag = 1";
+    case "bb_limit_retained":        return "fundable_receivable_flag = 1 AND retained_receivable = 1";
+    case "bb_limit_assetco":         return "fundable_receivable_flag = 1 AND assetco_receivable = 1";
+    case "bb_limit_total":           return "fundable_receivable_flag = 1";
+    case "total_discounted_rv":      return "fundable_receivable_flag = 1";
+    case "sme_fundable":             return "fundable_receivable_flag = 1 AND for_business = TRUE";
+    case "retained_total_ineligible": return "retained_receivable = 1 AND total_ineligible_balance > 0";
+    case "assetco_total_ineligible":  return "assetco_receivable = 1 AND total_ineligible_balance > 0";
+    case "total_ineligible":          return "total_ineligible_balance > 0";
+    default:                          return "fundable_receivable_flag = 1";
+  }
+}
+
+export async function queryKPIListing(kpiKey: string, date: string): Promise<KPIListingResponse> {
+  const filter = getKPIFilter(kpiKey);
+
+  const sql = `
+    SELECT ${KPI_LISTING_COLUMNS}
+    FROM ${PPR_TABLE}
+    WHERE _snapshot_date = @date AND ${filter}
+    ORDER BY fundable_receivables_balance DESC
+  `;
+
+  const rows = await runQuery<Record<string, unknown>>(sql, { date });
+
+  const listingRows: KPIListingRow[] = rows.map((r) => ({
+    agreement_number: String(r.agreement_number),
+    customer_number: String(r.customer_number),
+    transunion_score: r.transunion_score != null ? toNumber(r.transunion_score) : null,
+    asset_category: String(r.asset_category),
+    merchant_name: String(r.merchant_name),
+    display_name: String(r.display_name),
+    for_business: Boolean(r.for_business),
+    fundable_receivables_balance: toNumber(r.fundable_receivables_balance),
+    bbl_retained: toNumber(r.bbl_retained),
+    bbl_assetco: toNumber(r.bbl_assetco),
+    bbl_total: toNumber(r.bbl_total),
+    discounted_rv: toNumber(r.discounted_rv),
+    advance_rate: toNumber(r.advance_rate),
+  }));
+
+  const totalValue = listingRows.reduce((sum, r) => sum + r.bbl_total, 0);
+
+  return {
+    kpi: kpiKey,
+    date,
+    rows: listingRows,
+    totalCount: listingRows.length,
+    totalValue,
+  };
+}
+
+// ─── 6. Agreement Timeline ─────────────────────────────────────────────────────
+
+const TIMELINE_COLUMNS = `
+  _snapshot_date,
+  agreement_number,
+  current_funder_name,
+  agreement_started_date,
+  settled_date,
+  principal_net_total_due,
+  loan_term_months,
+  CAST(for_business AS STRING) AS for_business,
+  transunion_score,
+  asset_category,
+  display_name,
+  merchant_name,
+  fpc_provider,
+  advance_rate,
+  fundable_receivable_flag,
+  eligible_receivable_flag,
+  qualifying_receivable_flag,
+  exception_receivable_flag,
+  ineligible_flag,
+  fundable_receivables_balance,
+  ROUND(borrowing_base_limit_retained_receivables, 2) AS bbl_retained,
+  ROUND(borrowing_base_limit_assetco_receivables, 2) AS bbl_assetco,
+  ROUND(borrowing_base_limit_retained_receivables + borrowing_base_limit_assetco_receivables, 2) AS bbl_total,
+  ROUND(discounted_residual_value, 2) AS discounted_rv,
+  retained_receivable,
+  assetco_receivable,
+  is_settled_flag,
+  rgl_own_book_perch_flag,
+  not_greater_than_2_pia_flag,
+  not_defaulted_flag,
+  transunion_score_flag,
+  raylo_score_flag,
+  eligible_equipment_type_flag,
+  qualifying_equipment_type_flag,
+  mandatory_fpa_notification_flag,
+  non_enrolment_exclusion_flag,
+  max_original_term_36_flag,
+  origination_balance_max_flag,
+  not_an_employee_flag,
+  non_remediated_nosias_flag,
+  deceased_flag,
+  eligible_fpc_provider_flag,
+  eligible_ltd_company_flag,
+  asset_return_flag,
+  withdrawn_receivable_flag,
+  designated_ineligible_flag
+`;
+
+export async function queryAgreementTimeline(
+  agreementNumber: string,
+  date1: string,
+  date2: string
+): Promise<AgreementTimelineResponse> {
+  const sql = `
+    SELECT ${TIMELINE_COLUMNS}
+    FROM ${PPR_TABLE}
+    WHERE agreement_number = @agreementNumber
+      AND _snapshot_date BETWEEN @date1 AND @date2
+    ORDER BY _snapshot_date
+  `;
+
+  const rows = await runQuery<Record<string, unknown>>(sql, { agreementNumber, date1, date2 });
+
+  const snapshotRows: AgreementSnapshotRow[] = rows.map((r) => ({
+    _snapshot_date: formatDate(r._snapshot_date),
+    agreement_number: String(r.agreement_number),
+    current_funder_name: String(r.current_funder_name ?? ""),
+    agreement_started_date: formatDate(r.agreement_started_date),
+    settled_date: r.settled_date != null ? formatDate(r.settled_date) : null,
+    principal_net_total_due: toNumber(r.principal_net_total_due),
+    loan_term_months: toNumber(r.loan_term_months),
+    for_business: String(r.for_business ?? "false"),
+    transunion_score: r.transunion_score != null ? toNumber(r.transunion_score) : null,
+    asset_category: String(r.asset_category ?? ""),
+    display_name: String(r.display_name ?? ""),
+    merchant_name: String(r.merchant_name ?? ""),
+    fpc_provider: String(r.fpc_provider ?? ""),
+    advance_rate: toNumber(r.advance_rate),
+    fundable_receivable_flag: toNumber(r.fundable_receivable_flag),
+    eligible_receivable_flag: toNumber(r.eligible_receivable_flag),
+    qualifying_receivable_flag: toNumber(r.qualifying_receivable_flag),
+    exception_receivable_flag: toNumber(r.exception_receivable_flag),
+    ineligible_flag: toNumber(r.ineligible_flag),
+    fundable_receivables_balance: toNumber(r.fundable_receivables_balance),
+    bbl_retained: toNumber(r.bbl_retained),
+    bbl_assetco: toNumber(r.bbl_assetco),
+    bbl_total: toNumber(r.bbl_total),
+    discounted_rv: toNumber(r.discounted_rv),
+    retained_receivable: toNumber(r.retained_receivable),
+    assetco_receivable: toNumber(r.assetco_receivable),
+    is_settled_flag: toNumber(r.is_settled_flag),
+    rgl_own_book_perch_flag: toNumber(r.rgl_own_book_perch_flag),
+    not_greater_than_2_pia_flag: toNumber(r.not_greater_than_2_pia_flag),
+    not_defaulted_flag: toNumber(r.not_defaulted_flag),
+    transunion_score_flag: toNumber(r.transunion_score_flag),
+    raylo_score_flag: toNumber(r.raylo_score_flag),
+    eligible_equipment_type_flag: toNumber(r.eligible_equipment_type_flag),
+    qualifying_equipment_type_flag: toNumber(r.qualifying_equipment_type_flag),
+    mandatory_fpa_notification_flag: toNumber(r.mandatory_fpa_notification_flag),
+    non_enrolment_exclusion_flag: toNumber(r.non_enrolment_exclusion_flag),
+    max_original_term_36_flag: toNumber(r.max_original_term_36_flag),
+    origination_balance_max_flag: toNumber(r.origination_balance_max_flag),
+    not_an_employee_flag: toNumber(r.not_an_employee_flag),
+    non_remediated_nosias_flag: toNumber(r.non_remediated_nosias_flag),
+    deceased_flag: toNumber(r.deceased_flag),
+    eligible_fpc_provider_flag: toNumber(r.eligible_fpc_provider_flag),
+    eligible_ltd_company_flag: toNumber(r.eligible_ltd_company_flag),
+    asset_return_flag: toNumber(r.asset_return_flag),
+    withdrawn_receivable_flag: toNumber(r.withdrawn_receivable_flag),
+    designated_ineligible_flag: toNumber(r.designated_ineligible_flag),
+  }));
+
+  return { rows: snapshotRows };
+}
+
+// ─── 7. Data Quality ────────────────────────────────────────────────────────
+
+const DQ_TABLE = "`raylo-production.finance.datatape_data_quality_testing`";
+
+export async function queryDataQuality(
+  days: number
+): Promise<Record<string, unknown>[]> {
+  const sql = `
+    SELECT *
+    FROM ${DQ_TABLE}
+    WHERE _snapshot_date >= DATE_SUB(CURRENT_DATE(), INTERVAL @days DAY)
+    ORDER BY _snapshot_date DESC
+  `;
+
+  const rows = await runQuery<Record<string, unknown>>(sql, { days });
+
+  return rows.map((r) => {
+    const normalized: Record<string, unknown> = {
+      _snapshot_date: formatDate(r._snapshot_date),
+    };
+    for (const [key, val] of Object.entries(r)) {
+      if (key === "_snapshot_date") continue;
+      normalized[key] = toNumber(val);
+    }
+    return normalized;
+  });
+}
+
+// ─── 8. Bridge Drilldown ──────────────────────────────────────────────────────
+
+import { BridgeBucketRow, BridgeDrilldownResponse } from "@/types";
+
+/** Maps waterfall sort numbers to the bridge_category values in the combined CTE */
+function getBucketFilter(sort: number): string {
+  switch (sort) {
+    case 2:  return "bridge_category IN ('Origination - Eligible', 'Ineligible Origination - SME', 'Ineligible Origination - Other', 'Ineligible Origination - Non-SME Mandatory Enrolment')";
+    case 3:  return "bridge_category = 'Cooling-off Cancellation'";
+    case 4:  return "bridge_category = 'Other Cancellation'";
+    case 5:  return "bridge_category = 'Amortisation Backbook'";
+    case 6:  return "bridge_category = 'Origination - Eligible'";
+    case 7:  return "bridge_category IN ('Ineligible Origination - SME', 'Ineligible Origination - Other', 'Ineligible Origination - Non-SME Mandatory Enrolment')";
+    case 8:  return "bridge_category = 'Ineligible Origination - SME'";
+    case 9:  return "bridge_category = 'Ineligible Origination - Other'";
+    case 10: return "bridge_category = 'Ineligible Origination - Non-SME Mandatory Enrolment'";
+    case 11: return "bridge_category IN ('Cure', 'Cure - Settled Date Removal')";
+    case 12: return "bridge_category = 'Cure - Settled Date Removal'";
+    case 13: return "bridge_category = 'Increase in Ineligibles'";
+    case 14: return "bridge_category = 'Newly Eligible'";
+    default: return "1=0"; // Opening/Closing — not drillable
+  }
+}
+
+export async function queryBridgeDrilldown(
+  date1: string,
+  date2: string,
+  sort: number
+): Promise<BridgeDrilldownResponse> {
+  const bucketFilter = getBucketFilter(sort);
+
+  const sql = `
+    WITH
+      d1 AS (
+        SELECT * FROM ${PPR_TABLE} WHERE _snapshot_date = @date1
+      ),
+      d2 AS (
+        SELECT * FROM ${PPR_TABLE} WHERE _snapshot_date = @date2
+      ),
+      combined AS (
+        SELECT
+          COALESCE(d2.agreement_number, d1.agreement_number) AS agreement_number,
+          COALESCE(d2.agreement_started_date, d1.agreement_started_date) AS agreement_started_date,
+          d1.settled_date AS settled_d1, d2.settled_date AS settled_d2,
+          COALESCE(d2.principal_net_total_due, 0) AS principal,
+          d2.for_business, d2.non_enrolment_exclusion_flag,
+          d2.asset_category, d2.merchant_name, d2.transunion_score,
+          COALESCE(d1.advance_rate, 0) AS ar1, COALESCE(d2.advance_rate, 0) AS ar2,
+          COALESCE(d1.fundable_receivable_flag, 0) AS d1_fundable_flag,
+          COALESCE(d2.fundable_receivable_flag, 0) AS d2_fundable_flag,
+          COALESCE(d1.borrowing_base_limit_retained_receivables, 0) + COALESCE(d1.borrowing_base_limit_assetco_receivables, 0) AS old_bbl,
+          COALESCE(d2.borrowing_base_limit_retained_receivables, 0) + COALESCE(d2.borrowing_base_limit_assetco_receivables, 0) AS new_bbl,
+          CASE WHEN d1.agreement_number IS NULL THEN TRUE ELSE FALSE END AS is_new,
+          ${BRIDGE_CATEGORY_CASE}
+        FROM d2
+        FULL OUTER JOIN d1 ON d2.agreement_number = d1.agreement_number
+      )
+    SELECT
+      agreement_number,
+      agreement_started_date,
+      bridge_category,
+      settled_d1, settled_d2,
+      ar1, ar2,
+      old_bbl, new_bbl,
+      d1_fundable_flag, d2_fundable_flag,
+      principal,
+      for_business,
+      non_enrolment_exclusion_flag,
+      asset_category,
+      merchant_name,
+      transunion_score,
+      ROUND(new_bbl - old_bbl, 2) AS bbl_change
+    FROM combined
+    WHERE ${bucketFilter}
+    ORDER BY ABS(new_bbl - old_bbl) DESC
+    LIMIT 5000
+  `;
+
+  const rows = await runQuery<Record<string, unknown>>(sql, { date1, date2 });
+
+  const bucketRows: BridgeBucketRow[] = rows.map((r) => ({
+    agreement_number: String(r.agreement_number),
+    agreement_started_date: formatDate(r.agreement_started_date),
+    bridge_category: String(r.bridge_category),
+    d1_settled_date: r.settled_d1 != null ? formatDate(r.settled_d1) : null,
+    d1_advance_rate: toNumber(r.ar1),
+    d1_bbl_total: toNumber(r.old_bbl),
+    d1_fundable_flag: toNumber(r.d1_fundable_flag),
+    d2_settled_date: r.settled_d2 != null ? formatDate(r.settled_d2) : null,
+    d2_advance_rate: toNumber(r.ar2),
+    d2_bbl_total: toNumber(r.new_bbl),
+    d2_fundable_flag: toNumber(r.d2_fundable_flag),
+    principal: toNumber(r.principal),
+    for_business: r.for_business != null ? Boolean(r.for_business) : null,
+    non_enrolment_exclusion_flag: toNumber(r.non_enrolment_exclusion_flag),
+    asset_category: String(r.asset_category ?? ""),
+    merchant_name: String(r.merchant_name ?? ""),
+    transunion_score: r.transunion_score != null ? toNumber(r.transunion_score) : null,
+    bbl_change: toNumber(r.bbl_change),
+  }));
+
+  const totalBblChange = bucketRows.reduce((sum, r) => sum + r.bbl_change, 0);
+
+  return {
+    bucket: String(sort),
+    date1,
+    date2,
+    rows: bucketRows,
+    totalCount: bucketRows.length,
+    totalBblChange: Math.round(totalBblChange * 100) / 100,
+  };
+}
+
+// ─── 9. Forecast Decomposition (Honeybear + Quilam BBL) ─────────────────────
+
+import {
+  DailyDecompositionRow,
+  ForecastTrainingDataResponse,
+  ZERO_TERM_METRICS,
+} from "@/lib/forecast-types";
+
+const HB_TABLE = "`raylo-production.dbt_production.reports_honey_bear_data_tape_snapshot`";
+
+/**
+ * Decompose daily BBL movements into originations, amortisation, cancellations,
+ * net_ineligibles, and newly_eligible. Trains on Honeybear data tape for component
+ * models (rich history) and Quilam PPR for BBL actuals.
+ *
+ * All queries are READ-ONLY (SELECT only).
+ */
+export async function queryForecastDecomposition(
+  days: number
+): Promise<ForecastTrainingDataResponse> {
+  // Honeybear component decomposition:
+  //   originations = new agreements valued at principal_net_total_due (matches BB Bridge)
+  //   amortisation = balance reduction via outstanding_principal_net (actual runoff)
+  //   cancellations = settled/left pool valued at outstanding_principal_net
+  //   defaults = current_default_status transitions 0→1 (net of cures)
+  //   bbl_total = SUM(outstanding_principal_net) for unsettled agreements (book balance)
+  // BBL contribution per agreement — cascading logic:
+  //   1. Monitor           → PV of remaining payments (discounted at interest rate)
+  //   2. loan_term = 1 mo  → monthly_rolling_financed_outstanding_principal_net
+  //   3. Otherwise         → outstanding_principal_net (including secondary rental)
+  //
+  // PV(rate, nper, pmt) = pmt × (1 - (1+rate)^-nper) / rate
+  // When rate=0: PV = pmt × nper
+  // remaining_months = loan_term_months - months_elapsed_since_origination
+  const decompSql = `
+    WITH
+      -- Pre-compute BBL contribution + valuation type per agreement per snapshot day.
+      hb AS (
+        SELECT
+          _snapshot_date,
+          agreement_number,
+          settled_date,
+          outstanding_principal_net,
+          current_default_status,
+          loan_term_months,
+          interest_rate,
+          original_residual_value_amount,
+          original_principal_interest_installment_net,
+          CASE
+            WHEN asset_category = 'Monitor' THEN 'monitor'
+            WHEN loan_term_months = 1 THEN 'monthly_rolling'
+            WHEN loan_term_months = 12 THEN 'standard_12m'
+            WHEN loan_term_months = 24 THEN 'standard_24m'
+            WHEN loan_term_months = 36 THEN 'standard_36m'
+            ELSE 'standard_other'
+          END AS valuation_type,
+          GREATEST(0,
+            CASE
+              WHEN asset_category = 'Monitor' THEN
+                CASE
+                  WHEN COALESCE(interest_rate, 0) > 0 THEN
+                    COALESCE(original_principal_interest_installment_net, 0) *
+                    (1 - POWER(1 + interest_rate / 100.0 / 12.0,
+                      -GREATEST(0, COALESCE(loan_term_months, 0) -
+                        DATE_DIFF(DATE_SUB(_snapshot_date, INTERVAL 1 DAY), agreement_started_date, MONTH))
+                    )) / (interest_rate / 100.0 / 12.0)
+                  ELSE
+                    COALESCE(original_principal_interest_installment_net, 0) *
+                    GREATEST(0, COALESCE(loan_term_months, 0) -
+                      DATE_DIFF(DATE_SUB(_snapshot_date, INTERVAL 1 DAY), agreement_started_date, MONTH))
+                END
+              WHEN loan_term_months = 1 THEN
+                COALESCE(monthly_rolling_financed_outstanding_principal_net, 0)
+              ELSE
+                COALESCE(outstanding_principal_net, 0)
+            END
+          ) AS bbl_value
+        FROM ${HB_TABLE}
+        WHERE _snapshot_date >= DATE_SUB(CURRENT_DATE(), INTERVAL @days DAY)
+      ),
+      day_pairs AS (
+        SELECT DISTINCT _snapshot_date
+        FROM hb
+        ORDER BY _snapshot_date
+      ),
+      consecutive AS (
+        SELECT
+          _snapshot_date AS d2,
+          LAG(_snapshot_date) OVER (ORDER BY _snapshot_date) AS d1
+        FROM day_pairs
+      ),
+      paired AS (
+        SELECT
+          c.d2 AS snapshot_date,
+          curr.agreement_number AS curr_agreement,
+          prev.agreement_number AS prev_agreement,
+          curr.settled_date AS curr_settled,
+          prev.settled_date AS prev_settled,
+          curr.bbl_value AS curr_bv,
+          prev.bbl_value AS prev_bv,
+          curr.current_default_status AS curr_default,
+          prev.current_default_status AS prev_default,
+          curr.valuation_type AS curr_vtype,
+          prev.valuation_type AS prev_vtype,
+          curr.original_principal_interest_installment_net AS curr_monthly_payment,
+          curr.original_residual_value_amount AS curr_rv,
+          curr.interest_rate AS curr_yield
+        FROM consecutive c
+        INNER JOIN hb curr ON curr._snapshot_date = c.d2
+        LEFT JOIN hb prev ON prev._snapshot_date = c.d1 AND prev.agreement_number = curr.agreement_number
+        WHERE c.d1 IS NOT NULL
+
+        UNION ALL
+
+        SELECT
+          c.d2 AS snapshot_date,
+          NULL AS curr_agreement,
+          prev.agreement_number AS prev_agreement,
+          NULL AS curr_settled,
+          prev.settled_date AS prev_settled,
+          NULL AS curr_bv,
+          prev.bbl_value AS prev_bv,
+          NULL AS curr_default,
+          prev.current_default_status AS prev_default,
+          NULL AS curr_vtype,
+          prev.valuation_type AS prev_vtype,
+          NULL AS curr_monthly_payment,
+          NULL AS curr_rv,
+          NULL AS curr_yield
+        FROM consecutive c
+        INNER JOIN hb prev ON prev._snapshot_date = c.d1
+        LEFT JOIN hb curr ON curr._snapshot_date = c.d2 AND curr.agreement_number = prev.agreement_number
+        WHERE c.d1 IS NOT NULL
+          AND curr.agreement_number IS NULL
+      ),
+      decomp AS (
+        SELECT
+          snapshot_date,
+
+          -- ── Total originations ──
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL
+                   THEN curr_bv ELSE 0 END) AS originations,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL) AS origination_count,
+
+          -- ── Originations by term ──
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
+                   THEN curr_bv ELSE 0 END) AS originations_12m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m') AS origination_count_12m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
+                   THEN curr_bv ELSE 0 END) AS originations_24m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m') AS origination_count_24m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
+                   THEN curr_bv ELSE 0 END) AS originations_36m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m') AS origination_count_36m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
+                   THEN curr_bv ELSE 0 END) AS originations_monthly_rolling,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling') AS origination_count_monthly_rolling,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
+                   THEN curr_bv ELSE 0 END) AS originations_monitor,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor') AS origination_count_monitor,
+
+          -- Backward compat: standard = 12m + 24m + 36m + other
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype LIKE 'standard%'
+                   THEN curr_bv ELSE 0 END) AS originations_standard,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype LIKE 'standard%') AS origination_count_standard,
+          -- Legacy secondary (always 0 in new model)
+          CAST(0 AS FLOAT64) AS originations_secondary,
+          CAST(0 AS INT64) AS origination_count_secondary,
+
+          -- ── Per-term origination metrics (weighted averages for new agreements) ──
+          -- AOV per term
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
+                   THEN curr_bv END) AS aov_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
+                   THEN curr_bv END) AS aov_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
+                   THEN curr_bv END) AS aov_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
+                   THEN curr_bv END) AS aov_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
+                   THEN curr_bv END) AS aov_mon,
+          -- Monthly payment per term
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
+                   THEN curr_monthly_payment END) AS mp_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
+                   THEN curr_monthly_payment END) AS mp_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
+                   THEN curr_monthly_payment END) AS mp_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
+                   THEN curr_monthly_payment END) AS mp_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
+                   THEN curr_monthly_payment END) AS mp_mon,
+          -- Device RV per term
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
+                   THEN curr_rv END) AS rv_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
+                   THEN curr_rv END) AS rv_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
+                   THEN curr_rv END) AS rv_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
+                   THEN curr_rv END) AS rv_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
+                   THEN curr_rv END) AS rv_mon,
+          -- Yield per term
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
+                   THEN curr_yield END) AS yield_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
+                   THEN curr_yield END) AS yield_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
+                   THEN curr_yield END) AS yield_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
+                   THEN curr_yield END) AS yield_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
+                   THEN curr_yield END) AS yield_mon,
+
+          -- ── Total amortisation ──
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_default = 0 AND curr_default = 0
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation,
+          -- ── Amortisation by term ──
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_default = 0 AND curr_default = 0 AND COALESCE(curr_vtype, prev_vtype) = 'standard_12m'
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation_12m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_default = 0 AND curr_default = 0 AND COALESCE(curr_vtype, prev_vtype) = 'standard_24m'
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation_24m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_default = 0 AND curr_default = 0 AND COALESCE(curr_vtype, prev_vtype) = 'standard_36m'
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation_36m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_default = 0 AND curr_default = 0 AND COALESCE(curr_vtype, prev_vtype) = 'monthly_rolling'
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation_monthly_rolling,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_default = 0 AND curr_default = 0 AND COALESCE(curr_vtype, prev_vtype) = 'monitor'
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation_monitor,
+
+          -- ── Total cancellations ──
+          SUM(CASE
+                WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL
+                  THEN prev_bv
+                WHEN prev_agreement IS NOT NULL AND curr_agreement IS NULL
+                  THEN prev_bv
+                ELSE 0
+              END) AS cancellations,
+          COUNTIF(
+            (prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+            OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL)
+          ) AS cancellation_count,
+          -- ── Cancellations by term ──
+          SUM(CASE WHEN ((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_12m'
+                   THEN COALESCE(prev_bv, 0) ELSE 0 END) AS cancellations_12m,
+          COUNTIF(((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_12m') AS cancellation_count_12m,
+          SUM(CASE WHEN ((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_24m'
+                   THEN COALESCE(prev_bv, 0) ELSE 0 END) AS cancellations_24m,
+          COUNTIF(((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_24m') AS cancellation_count_24m,
+          SUM(CASE WHEN ((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_36m'
+                   THEN COALESCE(prev_bv, 0) ELSE 0 END) AS cancellations_36m,
+          COUNTIF(((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_36m') AS cancellation_count_36m,
+          SUM(CASE WHEN ((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'monthly_rolling'
+                   THEN COALESCE(prev_bv, 0) ELSE 0 END) AS cancellations_monthly_rolling,
+          COUNTIF(((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'monthly_rolling') AS cancellation_count_monthly_rolling,
+          SUM(CASE WHEN ((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'monitor'
+                   THEN COALESCE(prev_bv, 0) ELSE 0 END) AS cancellations_monitor,
+          COUNTIF(((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'monitor') AS cancellation_count_monitor,
+
+          -- ── Total defaults (net) ──
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                   THEN curr_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                     THEN curr_bv ELSE 0 END) AS defaults,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1)
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0) AS default_count,
+          -- ── Defaults by term ──
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_12m' THEN curr_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                      AND COALESCE(curr_vtype, prev_vtype) = 'standard_12m' THEN curr_bv ELSE 0 END) AS defaults_12m,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                  AND COALESCE(curr_vtype, prev_vtype) = 'standard_12m')
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_12m') AS default_count_12m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_24m' THEN curr_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                      AND COALESCE(curr_vtype, prev_vtype) = 'standard_24m' THEN curr_bv ELSE 0 END) AS defaults_24m,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                  AND COALESCE(curr_vtype, prev_vtype) = 'standard_24m')
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_24m') AS default_count_24m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_36m' THEN curr_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                      AND COALESCE(curr_vtype, prev_vtype) = 'standard_36m' THEN curr_bv ELSE 0 END) AS defaults_36m,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                  AND COALESCE(curr_vtype, prev_vtype) = 'standard_36m')
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_36m') AS default_count_36m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                    AND COALESCE(curr_vtype, prev_vtype) = 'monthly_rolling' THEN curr_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                      AND COALESCE(curr_vtype, prev_vtype) = 'monthly_rolling' THEN curr_bv ELSE 0 END) AS defaults_monthly_rolling,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                  AND COALESCE(curr_vtype, prev_vtype) = 'monthly_rolling')
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                    AND COALESCE(curr_vtype, prev_vtype) = 'monthly_rolling') AS default_count_monthly_rolling,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                    AND COALESCE(curr_vtype, prev_vtype) = 'monitor' THEN curr_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                      AND COALESCE(curr_vtype, prev_vtype) = 'monitor' THEN curr_bv ELSE 0 END) AS defaults_monitor,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_default = 0 AND curr_default = 1
+                  AND COALESCE(curr_vtype, prev_vtype) = 'monitor')
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_default = 1 AND curr_default = 0
+                    AND COALESCE(curr_vtype, prev_vtype) = 'monitor') AS default_count_monitor,
+
+          -- ── Total BBL ──
+          SUM(CASE WHEN curr_agreement IS NOT NULL AND curr_settled IS NULL THEN curr_bv ELSE 0 END) AS bbl_total
+        FROM paired
+        GROUP BY snapshot_date
+      )
+    SELECT
+      FORMAT_DATE('%Y-%m-%d', d.snapshot_date) AS snapshot_date,
+      d.bbl_total,
+      -- Originations
+      d.originations, d.origination_count,
+      d.originations_12m, d.origination_count_12m,
+      d.originations_24m, d.origination_count_24m,
+      d.originations_36m, d.origination_count_36m,
+      d.originations_monthly_rolling, d.origination_count_monthly_rolling,
+      d.originations_monitor, d.origination_count_monitor,
+      d.originations_standard, d.origination_count_standard,
+      d.originations_secondary, d.origination_count_secondary,
+      -- Amortisation
+      d.amortisation,
+      d.amortisation_12m, d.amortisation_24m, d.amortisation_36m,
+      d.amortisation_monthly_rolling, d.amortisation_monitor,
+      -- Cancellations
+      d.cancellations, d.cancellation_count,
+      d.cancellations_12m, d.cancellation_count_12m,
+      d.cancellations_24m, d.cancellation_count_24m,
+      d.cancellations_36m, d.cancellation_count_36m,
+      d.cancellations_monthly_rolling, d.cancellation_count_monthly_rolling,
+      d.cancellations_monitor, d.cancellation_count_monitor,
+      -- Defaults
+      GREATEST(0, d.defaults) AS defaults, d.default_count,
+      d.defaults_12m, d.default_count_12m,
+      d.defaults_24m, d.default_count_24m,
+      d.defaults_36m, d.default_count_36m,
+      d.defaults_monthly_rolling, d.default_count_monthly_rolling,
+      d.defaults_monitor, d.default_count_monitor,
+      -- Per-term origination metrics
+      d.aov_12m, d.aov_24m, d.aov_36m, d.aov_mr, d.aov_mon,
+      d.mp_12m, d.mp_24m, d.mp_36m, d.mp_mr, d.mp_mon,
+      d.rv_12m, d.rv_24m, d.rv_36m, d.rv_mr, d.rv_mon,
+      d.yield_12m, d.yield_24m, d.yield_36m, d.yield_mr, d.yield_mon,
+      -- Calendar
+      EXTRACT(DAYOFWEEK FROM DATE_SUB(d.snapshot_date, INTERVAL 1 DAY)) IN (1, 7) AS is_weekend,
+      EXTRACT(DAYOFWEEK FROM DATE_SUB(d.snapshot_date, INTERVAL 1 DAY)) - 1 AS day_of_week
+    FROM decomp d
+    ORDER BY d.snapshot_date
+  `;
+
+  // Use a higher bytes billed limit for the self-join decomposition query
+  const bq = getBQClient();
+  const [rows] = await bq.query({
+    query: decompSql,
+    params: { days },
+    location: LOCATION,
+    maximumBytesBilled: "15000000000", // 15 GB for self-join
+  });
+
+  const decomposed: DailyDecompositionRow[] = (rows as Record<string, unknown>[])
+    .map((r) => ({
+      snapshot_date: String(r.snapshot_date),
+      bbl_total: toNumber(r.bbl_total),
+
+      // Originations
+      originations: toNumber(r.originations),
+      originations_12m: toNumber(r.originations_12m),
+      originations_24m: toNumber(r.originations_24m),
+      originations_36m: toNumber(r.originations_36m),
+      originations_monthly_rolling: toNumber(r.originations_monthly_rolling),
+      originations_monitor: toNumber(r.originations_monitor),
+      originations_standard: toNumber(r.originations_standard),
+      originations_secondary: toNumber(r.originations_secondary),
+
+      // Amortisation
+      amortisation: toNumber(r.amortisation),
+      amortisation_12m: toNumber(r.amortisation_12m),
+      amortisation_24m: toNumber(r.amortisation_24m),
+      amortisation_36m: toNumber(r.amortisation_36m),
+      amortisation_monthly_rolling: toNumber(r.amortisation_monthly_rolling),
+      amortisation_monitor: toNumber(r.amortisation_monitor),
+
+      // Cancellations
+      cancellations: toNumber(r.cancellations),
+      cancellations_12m: toNumber(r.cancellations_12m),
+      cancellations_24m: toNumber(r.cancellations_24m),
+      cancellations_36m: toNumber(r.cancellations_36m),
+      cancellations_monthly_rolling: toNumber(r.cancellations_monthly_rolling),
+      cancellations_monitor: toNumber(r.cancellations_monitor),
+
+      // Defaults
+      defaults: toNumber(r.defaults),
+      defaults_12m: toNumber(r.defaults_12m),
+      defaults_24m: toNumber(r.defaults_24m),
+      defaults_36m: toNumber(r.defaults_36m),
+      defaults_monthly_rolling: toNumber(r.defaults_monthly_rolling),
+      defaults_monitor: toNumber(r.defaults_monitor),
+
+      // Calendar
+      is_weekend: Boolean(r.is_weekend),
+      day_of_week: toNumber(r.day_of_week),
+
+      // Origination counts
+      origination_count: toNumber(r.origination_count),
+      origination_count_12m: toNumber(r.origination_count_12m),
+      origination_count_24m: toNumber(r.origination_count_24m),
+      origination_count_36m: toNumber(r.origination_count_36m),
+      origination_count_monthly_rolling: toNumber(r.origination_count_monthly_rolling),
+      origination_count_monitor: toNumber(r.origination_count_monitor),
+      origination_count_standard: toNumber(r.origination_count_standard),
+      origination_count_secondary: toNumber(r.origination_count_secondary),
+
+      // Cancellation counts
+      cancellation_count: toNumber(r.cancellation_count),
+      cancellation_count_12m: toNumber(r.cancellation_count_12m),
+      cancellation_count_24m: toNumber(r.cancellation_count_24m),
+      cancellation_count_36m: toNumber(r.cancellation_count_36m),
+      cancellation_count_monthly_rolling: toNumber(r.cancellation_count_monthly_rolling),
+      cancellation_count_monitor: toNumber(r.cancellation_count_monitor),
+
+      // Default counts
+      default_count: toNumber(r.default_count),
+      default_count_12m: toNumber(r.default_count_12m),
+      default_count_24m: toNumber(r.default_count_24m),
+      default_count_36m: toNumber(r.default_count_36m),
+      default_count_monthly_rolling: toNumber(r.default_count_monthly_rolling),
+      default_count_monitor: toNumber(r.default_count_monitor),
+
+      // Per-term origination metrics
+      term_metrics_12m: {
+        aov: toNumber(r.aov_12m), monthly_payment: toNumber(r.mp_12m),
+        device_rv: toNumber(r.rv_12m), yield_pct: toNumber(r.yield_12m),
+      },
+      term_metrics_24m: {
+        aov: toNumber(r.aov_24m), monthly_payment: toNumber(r.mp_24m),
+        device_rv: toNumber(r.rv_24m), yield_pct: toNumber(r.yield_24m),
+      },
+      term_metrics_36m: {
+        aov: toNumber(r.aov_36m), monthly_payment: toNumber(r.mp_36m),
+        device_rv: toNumber(r.rv_36m), yield_pct: toNumber(r.yield_36m),
+      },
+      term_metrics_monthly_rolling: {
+        aov: toNumber(r.aov_mr), monthly_payment: toNumber(r.mp_mr),
+        device_rv: toNumber(r.rv_mr), yield_pct: toNumber(r.yield_mr),
+      },
+      term_metrics_monitor: {
+        aov: toNumber(r.aov_mon), monthly_payment: toNumber(r.mp_mon),
+        device_rv: toNumber(r.rv_mon), yield_pct: toNumber(r.yield_mon),
+      },
+    }));
+
+  return {
+    rows: decomposed,
+    latestDate: decomposed.length > 0 ? decomposed[decomposed.length - 1].snapshot_date : "",
+  };
+}
+
+/**
+ * Fetch Quilam PPR daily BBL totals — used as the "actual" line on the forecast
+ * chart and as the starting point for the Monte Carlo roll-forward.
+ */
+export async function queryQuilamBBLHistory(): Promise<{ date: string; bbl: number }[]> {
+  const sql = `
+    SELECT
+      FORMAT_DATE('%Y-%m-%d', _snapshot_date) AS snapshot_date,
+      ROUND(SUM(borrowing_base_limit_retained_receivables + borrowing_base_limit_assetco_receivables), 2) AS bbl_total
+    FROM ${PPR_TABLE}
+    WHERE fundable_receivable_flag = 1
+    GROUP BY _snapshot_date
+    ORDER BY _snapshot_date
+  `;
+
+  const rows = await runQuery<Record<string, unknown>>(sql);
+
+  return rows.map((r) => ({
+    date: String(r.snapshot_date),
+    bbl: toNumber(r.bbl_total),
+  }));
+}
+
+/**
+ * Quilam-specific daily decomposition from PPR table.
+ * Uses the same bridge classification logic (advance_rate for eligibility,
+ * settled_date for cancellations) so values reconcile with the BB Bridge.
+ */
+export async function queryQuilamDecomposition(): Promise<ForecastTrainingDataResponse> {
+  const sql = `
+    WITH
+      ppr AS (
+        SELECT
+          _snapshot_date,
+          agreement_number,
+          settled_date,
+          loan_term_months,
+          asset_category,
+          COALESCE(advance_rate, 0) AS advance_rate,
+          COALESCE(principal_net_total_due, 0) AS principal,
+          COALESCE(original_principal_interest_installment_net, 0) AS monthly_payment,
+          COALESCE(original_residual_value_amount, 0) AS device_rv,
+          COALESCE(interest_rate, 0) AS yield_pct,
+          CASE
+            WHEN asset_category = 'Monitor' THEN 'monitor'
+            WHEN loan_term_months = 1 THEN 'monthly_rolling'
+            WHEN loan_term_months = 12 THEN 'standard_12m'
+            WHEN loan_term_months = 24 THEN 'standard_24m'
+            WHEN loan_term_months = 36 THEN 'standard_36m'
+            ELSE 'standard_other'
+          END AS vtype,
+          COALESCE(borrowing_base_limit_retained_receivables, 0)
+            + COALESCE(borrowing_base_limit_assetco_receivables, 0) AS bbl_value
+        FROM ${PPR_TABLE}
+      ),
+      day_pairs AS (
+        SELECT DISTINCT _snapshot_date FROM ppr ORDER BY _snapshot_date
+      ),
+      consecutive AS (
+        SELECT
+          _snapshot_date AS d2,
+          LAG(_snapshot_date) OVER (ORDER BY _snapshot_date) AS d1
+        FROM day_pairs
+      ),
+      paired AS (
+        SELECT
+          c.d2 AS snapshot_date,
+          curr.agreement_number AS curr_agreement,
+          prev.agreement_number AS prev_agreement,
+          curr.settled_date AS curr_settled,
+          prev.settled_date AS prev_settled,
+          curr.bbl_value AS curr_bv,
+          prev.bbl_value AS prev_bv,
+          curr.advance_rate AS curr_ar,
+          prev.advance_rate AS prev_ar,
+          curr.vtype AS curr_vtype,
+          prev.vtype AS prev_vtype,
+          curr.principal AS curr_principal,
+          curr.monthly_payment AS curr_monthly_payment,
+          curr.device_rv AS curr_rv,
+          curr.yield_pct AS curr_yield
+        FROM consecutive c
+        INNER JOIN ppr curr ON curr._snapshot_date = c.d2
+        LEFT JOIN ppr prev ON prev._snapshot_date = c.d1 AND prev.agreement_number = curr.agreement_number
+        WHERE c.d1 IS NOT NULL
+
+        UNION ALL
+
+        SELECT
+          c.d2 AS snapshot_date,
+          NULL AS curr_agreement,
+          prev.agreement_number AS prev_agreement,
+          NULL AS curr_settled,
+          prev.settled_date AS prev_settled,
+          NULL AS curr_bv,
+          prev.bbl_value AS prev_bv,
+          NULL AS curr_ar,
+          prev.advance_rate AS prev_ar,
+          NULL AS curr_vtype,
+          prev.vtype AS prev_vtype,
+          NULL AS curr_principal,
+          NULL AS curr_monthly_payment,
+          NULL AS curr_rv,
+          NULL AS curr_yield
+        FROM consecutive c
+        INNER JOIN ppr prev ON prev._snapshot_date = c.d1
+        LEFT JOIN ppr curr ON curr._snapshot_date = c.d2 AND curr.agreement_number = prev.agreement_number
+        WHERE c.d1 IS NOT NULL AND curr.agreement_number IS NULL
+      ),
+      decomp AS (
+        SELECT
+          snapshot_date,
+          -- Originations: new agreements (BBL contribution)
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL
+                   THEN curr_bv ELSE 0 END) AS originations,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL) AS origination_count,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
+                   THEN curr_bv ELSE 0 END) AS originations_12m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m') AS origination_count_12m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
+                   THEN curr_bv ELSE 0 END) AS originations_24m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m') AS origination_count_24m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
+                   THEN curr_bv ELSE 0 END) AS originations_36m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m') AS origination_count_36m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
+                   THEN curr_bv ELSE 0 END) AS originations_monthly_rolling,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling') AS origination_count_monthly_rolling,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
+                   THEN curr_bv ELSE 0 END) AS originations_monitor,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor') AS origination_count_monitor,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype LIKE 'standard%'
+                   THEN curr_bv ELSE 0 END) AS originations_standard,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype LIKE 'standard%') AS origination_count_standard,
+          CAST(0 AS FLOAT64) AS originations_secondary,
+          CAST(0 AS INT64) AS origination_count_secondary,
+
+          -- AOV / metrics per term
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m' THEN curr_bv END) AS aov_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m' THEN curr_bv END) AS aov_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m' THEN curr_bv END) AS aov_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling' THEN curr_bv END) AS aov_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor' THEN curr_bv END) AS aov_mon,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m' THEN curr_monthly_payment END) AS mp_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m' THEN curr_monthly_payment END) AS mp_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m' THEN curr_monthly_payment END) AS mp_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling' THEN curr_monthly_payment END) AS mp_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor' THEN curr_monthly_payment END) AS mp_mon,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m' THEN curr_rv END) AS rv_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m' THEN curr_rv END) AS rv_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m' THEN curr_rv END) AS rv_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling' THEN curr_rv END) AS rv_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor' THEN curr_rv END) AS rv_mon,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m' THEN curr_yield END) AS yield_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m' THEN curr_yield END) AS yield_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m' THEN curr_yield END) AS yield_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling' THEN curr_yield END) AS yield_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor' THEN curr_yield END) AS yield_mon,
+
+          -- Amortisation: continuing, eligible, BBL decreased
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_ar = 1 AND curr_ar = 1
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_ar = 1 AND curr_ar = 1 AND COALESCE(curr_vtype, prev_vtype) = 'standard_12m'
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation_12m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_ar = 1 AND curr_ar = 1 AND COALESCE(curr_vtype, prev_vtype) = 'standard_24m'
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation_24m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_ar = 1 AND curr_ar = 1 AND COALESCE(curr_vtype, prev_vtype) = 'standard_36m'
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation_36m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_ar = 1 AND curr_ar = 1 AND COALESCE(curr_vtype, prev_vtype) = 'monthly_rolling'
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation_monthly_rolling,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
+                    AND prev_ar = 1 AND curr_ar = 1 AND COALESCE(curr_vtype, prev_vtype) = 'monitor'
+                   THEN GREATEST(0, prev_bv - curr_bv) ELSE 0 END) AS amortisation_monitor,
+
+          -- Cancellations: settled or disappeared
+          SUM(CASE
+                WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL THEN prev_bv
+                WHEN prev_agreement IS NOT NULL AND curr_agreement IS NULL THEN prev_bv
+                ELSE 0
+              END) AS cancellations,
+          COUNTIF(
+            (prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+            OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL)
+          ) AS cancellation_count,
+          SUM(CASE WHEN ((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_12m'
+                   THEN COALESCE(prev_bv, 0) ELSE 0 END) AS cancellations_12m,
+          COUNTIF(((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_12m') AS cancellation_count_12m,
+          SUM(CASE WHEN ((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_24m'
+                   THEN COALESCE(prev_bv, 0) ELSE 0 END) AS cancellations_24m,
+          COUNTIF(((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_24m') AS cancellation_count_24m,
+          SUM(CASE WHEN ((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_36m'
+                   THEN COALESCE(prev_bv, 0) ELSE 0 END) AS cancellations_36m,
+          COUNTIF(((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'standard_36m') AS cancellation_count_36m,
+          SUM(CASE WHEN ((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'monthly_rolling'
+                   THEN COALESCE(prev_bv, 0) ELSE 0 END) AS cancellations_monthly_rolling,
+          COUNTIF(((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'monthly_rolling') AS cancellation_count_monthly_rolling,
+          SUM(CASE WHEN ((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'monitor'
+                   THEN COALESCE(prev_bv, 0) ELSE 0 END) AS cancellations_monitor,
+          COUNTIF(((prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+                    OR (prev_agreement IS NOT NULL AND curr_agreement IS NULL))
+                    AND COALESCE(prev_vtype, curr_vtype) = 'monitor') AS cancellation_count_monitor,
+
+          -- Defaults: advance_rate decreased (became ineligible), net of cures
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                   THEN prev_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                     THEN curr_bv ELSE 0 END) AS defaults,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0)
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1) AS default_count,
+          -- Defaults by term
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_12m' THEN prev_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                      AND COALESCE(curr_vtype, prev_vtype) = 'standard_12m' THEN curr_bv ELSE 0 END) AS defaults_12m,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                  AND COALESCE(curr_vtype, prev_vtype) = 'standard_12m')
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_12m') AS default_count_12m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_24m' THEN prev_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                      AND COALESCE(curr_vtype, prev_vtype) = 'standard_24m' THEN curr_bv ELSE 0 END) AS defaults_24m,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                  AND COALESCE(curr_vtype, prev_vtype) = 'standard_24m')
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_24m') AS default_count_24m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_36m' THEN prev_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                      AND COALESCE(curr_vtype, prev_vtype) = 'standard_36m' THEN curr_bv ELSE 0 END) AS defaults_36m,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                  AND COALESCE(curr_vtype, prev_vtype) = 'standard_36m')
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                    AND COALESCE(curr_vtype, prev_vtype) = 'standard_36m') AS default_count_36m,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                    AND COALESCE(curr_vtype, prev_vtype) = 'monthly_rolling' THEN prev_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                      AND COALESCE(curr_vtype, prev_vtype) = 'monthly_rolling' THEN curr_bv ELSE 0 END) AS defaults_monthly_rolling,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                  AND COALESCE(curr_vtype, prev_vtype) = 'monthly_rolling')
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                    AND COALESCE(curr_vtype, prev_vtype) = 'monthly_rolling') AS default_count_monthly_rolling,
+          SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                    AND COALESCE(curr_vtype, prev_vtype) = 'monitor' THEN prev_bv ELSE 0 END)
+          - SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                      AND COALESCE(curr_vtype, prev_vtype) = 'monitor' THEN curr_bv ELSE 0 END) AS defaults_monitor,
+          COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 1 AND curr_ar = 0
+                  AND COALESCE(curr_vtype, prev_vtype) = 'monitor')
+          - COUNTIF(prev_agreement IS NOT NULL AND prev_ar = 0 AND curr_ar = 1
+                    AND COALESCE(curr_vtype, prev_vtype) = 'monitor') AS default_count_monitor,
+
+          -- BBL total (eligible agreements only)
+          SUM(CASE WHEN curr_agreement IS NOT NULL AND curr_settled IS NULL AND curr_ar = 1
+                   THEN curr_bv ELSE 0 END) AS bbl_total
+        FROM paired
+        GROUP BY snapshot_date
+      )
+    SELECT
+      FORMAT_DATE('%Y-%m-%d', d.snapshot_date) AS snapshot_date,
+      d.bbl_total,
+      d.originations, d.origination_count,
+      d.originations_12m, d.origination_count_12m,
+      d.originations_24m, d.origination_count_24m,
+      d.originations_36m, d.origination_count_36m,
+      d.originations_monthly_rolling, d.origination_count_monthly_rolling,
+      d.originations_monitor, d.origination_count_monitor,
+      d.originations_standard, d.origination_count_standard,
+      d.originations_secondary, d.origination_count_secondary,
+      d.amortisation,
+      d.amortisation_12m, d.amortisation_24m, d.amortisation_36m,
+      d.amortisation_monthly_rolling, d.amortisation_monitor,
+      d.cancellations, d.cancellation_count,
+      d.cancellations_12m, d.cancellation_count_12m,
+      d.cancellations_24m, d.cancellation_count_24m,
+      d.cancellations_36m, d.cancellation_count_36m,
+      d.cancellations_monthly_rolling, d.cancellation_count_monthly_rolling,
+      d.cancellations_monitor, d.cancellation_count_monitor,
+      GREATEST(0, d.defaults) AS defaults, d.default_count,
+      d.defaults_12m, d.default_count_12m,
+      d.defaults_24m, d.default_count_24m,
+      d.defaults_36m, d.default_count_36m,
+      d.defaults_monthly_rolling, d.default_count_monthly_rolling,
+      d.defaults_monitor, d.default_count_monitor,
+      d.aov_12m, d.aov_24m, d.aov_36m, d.aov_mr, d.aov_mon,
+      d.mp_12m, d.mp_24m, d.mp_36m, d.mp_mr, d.mp_mon,
+      d.rv_12m, d.rv_24m, d.rv_36m, d.rv_mr, d.rv_mon,
+      d.yield_12m, d.yield_24m, d.yield_36m, d.yield_mr, d.yield_mon,
+      EXTRACT(DAYOFWEEK FROM DATE_SUB(d.snapshot_date, INTERVAL 1 DAY)) IN (1, 7) AS is_weekend,
+      EXTRACT(DAYOFWEEK FROM DATE_SUB(d.snapshot_date, INTERVAL 1 DAY)) - 1 AS day_of_week
+    FROM decomp d
+    ORDER BY d.snapshot_date
+  `;
+
+  const bq = getBQClient();
+  const [rows] = await bq.query({
+    query: sql,
+    location: LOCATION,
+    maximumBytesBilled: "10000000000",
+  });
+
+  const decomposed: DailyDecompositionRow[] = (rows as Record<string, unknown>[])
+    .map((r) => ({
+      snapshot_date: String(r.snapshot_date),
+      bbl_total: toNumber(r.bbl_total),
+      originations: toNumber(r.originations),
+      originations_12m: toNumber(r.originations_12m),
+      originations_24m: toNumber(r.originations_24m),
+      originations_36m: toNumber(r.originations_36m),
+      originations_monthly_rolling: toNumber(r.originations_monthly_rolling),
+      originations_monitor: toNumber(r.originations_monitor),
+      originations_standard: toNumber(r.originations_standard),
+      originations_secondary: toNumber(r.originations_secondary),
+      amortisation: toNumber(r.amortisation),
+      amortisation_12m: toNumber(r.amortisation_12m),
+      amortisation_24m: toNumber(r.amortisation_24m),
+      amortisation_36m: toNumber(r.amortisation_36m),
+      amortisation_monthly_rolling: toNumber(r.amortisation_monthly_rolling),
+      amortisation_monitor: toNumber(r.amortisation_monitor),
+      cancellations: toNumber(r.cancellations),
+      cancellations_12m: toNumber(r.cancellations_12m),
+      cancellations_24m: toNumber(r.cancellations_24m),
+      cancellations_36m: toNumber(r.cancellations_36m),
+      cancellations_monthly_rolling: toNumber(r.cancellations_monthly_rolling),
+      cancellations_monitor: toNumber(r.cancellations_monitor),
+      defaults: toNumber(r.defaults),
+      defaults_12m: toNumber(r.defaults_12m),
+      defaults_24m: toNumber(r.defaults_24m),
+      defaults_36m: toNumber(r.defaults_36m),
+      defaults_monthly_rolling: toNumber(r.defaults_monthly_rolling),
+      defaults_monitor: toNumber(r.defaults_monitor),
+      is_weekend: Boolean(r.is_weekend),
+      day_of_week: toNumber(r.day_of_week),
+      origination_count: toNumber(r.origination_count),
+      origination_count_12m: toNumber(r.origination_count_12m),
+      origination_count_24m: toNumber(r.origination_count_24m),
+      origination_count_36m: toNumber(r.origination_count_36m),
+      origination_count_monthly_rolling: toNumber(r.origination_count_monthly_rolling),
+      origination_count_monitor: toNumber(r.origination_count_monitor),
+      origination_count_standard: toNumber(r.origination_count_standard),
+      origination_count_secondary: toNumber(r.origination_count_secondary),
+      cancellation_count: toNumber(r.cancellation_count),
+      cancellation_count_12m: toNumber(r.cancellation_count_12m),
+      cancellation_count_24m: toNumber(r.cancellation_count_24m),
+      cancellation_count_36m: toNumber(r.cancellation_count_36m),
+      cancellation_count_monthly_rolling: toNumber(r.cancellation_count_monthly_rolling),
+      cancellation_count_monitor: toNumber(r.cancellation_count_monitor),
+      default_count: toNumber(r.default_count),
+      default_count_12m: toNumber(r.default_count_12m),
+      default_count_24m: toNumber(r.default_count_24m),
+      default_count_36m: toNumber(r.default_count_36m),
+      default_count_monthly_rolling: toNumber(r.default_count_monthly_rolling),
+      default_count_monitor: toNumber(r.default_count_monitor),
+      term_metrics_12m: {
+        aov: toNumber(r.aov_12m), monthly_payment: toNumber(r.mp_12m),
+        device_rv: toNumber(r.rv_12m), yield_pct: toNumber(r.yield_12m),
+      },
+      term_metrics_24m: {
+        aov: toNumber(r.aov_24m), monthly_payment: toNumber(r.mp_24m),
+        device_rv: toNumber(r.rv_24m), yield_pct: toNumber(r.yield_24m),
+      },
+      term_metrics_36m: {
+        aov: toNumber(r.aov_36m), monthly_payment: toNumber(r.mp_36m),
+        device_rv: toNumber(r.rv_36m), yield_pct: toNumber(r.yield_36m),
+      },
+      term_metrics_monthly_rolling: {
+        aov: toNumber(r.aov_mr), monthly_payment: toNumber(r.mp_mr),
+        device_rv: toNumber(r.rv_mr), yield_pct: toNumber(r.yield_mr),
+      },
+      term_metrics_monitor: {
+        aov: toNumber(r.aov_mon), monthly_payment: toNumber(r.mp_mon),
+        device_rv: toNumber(r.rv_mon), yield_pct: toNumber(r.yield_mon),
+      },
+    }));
+
+  return {
+    rows: decomposed,
+    latestDate: decomposed.length > 0 ? decomposed[decomposed.length - 1].snapshot_date : "",
+  };
+}
+
+// ─── 8. Decomposition Drill-Down ──────────────────────────────────────────────
+
+export interface DecompositionAgreement {
+  agreement_number: string;
+  driver: string;
+  amount: number;
+  outstanding_principal: number;
+  principal_and_interest_due: number;
+}
+
+/**
+ * Fetch agreement-level decomposition for a specific date.
+ * Returns individual agreements categorised by driver (origination, amortisation, cancellation, default).
+ */
+export async function queryDecompositionDrilldown(
+  date: string
+): Promise<DecompositionAgreement[]> {
+  const sql = `
+    WITH
+      prev_date AS (
+        SELECT MAX(_snapshot_date) AS d1
+        FROM ${HB_TABLE}
+        WHERE _snapshot_date < @target_date
+      ),
+      agreements AS (
+        SELECT
+          curr.agreement_number,
+          curr.outstanding_principal_net AS curr_opn,
+          prev.outstanding_principal_net AS prev_opn,
+          curr.principal_net_total_due AS curr_pntd,
+          curr.principal_and_interest_net_total_due AS curr_pi,
+          curr.settled_date AS curr_settled,
+          prev.settled_date AS prev_settled,
+          prev.agreement_number AS prev_agreement,
+          COALESCE(prev.current_default_status, 0) AS prev_default_status,
+          COALESCE(curr.current_default_status, 0) AS curr_default_status
+        FROM ${HB_TABLE} curr
+        LEFT JOIN prev_date pd ON TRUE
+        LEFT JOIN ${HB_TABLE} prev
+          ON prev._snapshot_date = pd.d1
+          AND prev.agreement_number = curr.agreement_number
+        WHERE curr._snapshot_date = @target_date
+      )
+    -- Originations: new agreements (valued at principal_net_total_due per BB Bridge)
+    SELECT
+      agreement_number,
+      'originations' AS driver,
+      ROUND(curr_pntd, 2) AS amount,
+      ROUND(curr_opn, 2) AS outstanding_principal,
+      ROUND(curr_pi, 2) AS principal_and_interest_due
+    FROM agreements
+    WHERE prev_agreement IS NULL AND curr_settled IS NULL
+    UNION ALL
+    -- Amortisation: non-defaulted, outstanding_principal_net decreased
+    SELECT
+      agreement_number,
+      'amortisation' AS driver,
+      ROUND(GREATEST(0, prev_opn - curr_opn), 2) AS amount,
+      ROUND(curr_opn, 2) AS outstanding_principal,
+      ROUND(curr_pi, 2) AS principal_and_interest_due
+    FROM agreements
+    WHERE prev_agreement IS NOT NULL
+      AND prev_settled IS NULL AND curr_settled IS NULL
+      AND prev_default_status = 0 AND curr_default_status = 0
+      AND prev_opn > curr_opn
+    UNION ALL
+    -- Cancellations: settled or left pool
+    SELECT
+      agreement_number,
+      'cancellations' AS driver,
+      ROUND(prev_opn, 2) AS amount,
+      ROUND(COALESCE(curr_opn, 0), 2) AS outstanding_principal,
+      ROUND(COALESCE(curr_pi, 0), 2) AS principal_and_interest_due
+    FROM agreements
+    WHERE (prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NOT NULL)
+    UNION ALL
+    -- Defaults: 0→1 transitions
+    SELECT
+      agreement_number,
+      'defaults' AS driver,
+      ROUND(curr_opn, 2) AS amount,
+      ROUND(curr_opn, 2) AS outstanding_principal,
+      ROUND(curr_pi, 2) AS principal_and_interest_due
+    FROM agreements
+    WHERE prev_agreement IS NOT NULL
+      AND prev_default_status = 0 AND curr_default_status = 1
+    ORDER BY driver, amount DESC
+    LIMIT 500
+  `;
+
+  const bq = getBQClient();
+  const [rows] = await bq.query({
+    query: sql,
+    params: { target_date: date },
+    location: LOCATION,
+    maximumBytesBilled: "15000000000",
+  });
+
+  return (rows as Record<string, unknown>[]).map((r) => ({
+    agreement_number: String(r.agreement_number),
+    driver: String(r.driver),
+    amount: toNumber(r.amount),
+    outstanding_principal: toNumber(r.outstanding_principal),
+    principal_and_interest_due: toNumber(r.principal_and_interest_due),
+  }));
+}
+
+// ─── Helpers ───────────────────────────────────────────────────────────────────
+
+/** BQ returns NUMERIC as strings and DATE as { value: "YYYY-MM-DD" }. Normalise. */
+function toNumber(val: unknown): number {
+  if (val == null) return 0;
+  if (typeof val === "number") return val;
+  if (typeof val === "string") return parseFloat(val) || 0;
+  if (typeof val === "object" && "value" in (val as Record<string, unknown>)) {
+    return parseFloat(String((val as Record<string, unknown>).value)) || 0;
+  }
+  return Number(val) || 0;
+}
+
+function formatDate(val: unknown): string {
+  if (val == null) return "";
+  if (typeof val === "string") return val;
+  if (typeof val === "object" && val !== null && "value" in (val as Record<string, unknown>)) {
+    return String((val as Record<string, unknown>).value);
+  }
+  return String(val);
+}

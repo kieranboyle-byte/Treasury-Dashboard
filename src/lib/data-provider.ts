@@ -1,0 +1,156 @@
+import { CovenantSnapshot, BridgeRow, DrilldownResponse, KPIListingResponse, AgreementTimelineResponse, DataQualityRow, BridgeDrilldownResponse, ForecastTrainingDataResponse, ForecastRunResponse, BacktestResult } from "@/types";
+
+const isMockMode = () => process.env.MOCK_MODE !== "false";
+
+export async function getCovenantData(days: number): Promise<CovenantSnapshot[]> {
+  if (isMockMode()) {
+    const { MOCK_COVENANT_DATA } = await import("./mock-data");
+    return MOCK_COVENANT_DATA.slice(0, days);
+  }
+  const { queryCovSummary } = await import("./bigquery");
+  return queryCovSummary(days);
+}
+
+export async function getDrilldownData(
+  covenant: string,
+  date: string
+): Promise<DrilldownResponse> {
+  if (isMockMode()) {
+    const { generateMockDrilldown } = await import("./mock-data");
+    const rows = generateMockDrilldown(covenant, date);
+    return {
+      covenant,
+      date,
+      rows,
+      totalCount: rows.length,
+      totalBalance: rows.reduce((sum, r) => sum + r.fundable_receivables_balance, 0),
+    };
+  }
+  const { queryDrilldown } = await import("./bigquery");
+  return queryDrilldown(covenant, date);
+}
+
+export async function getBridgeData(
+  date1: string,
+  date2: string
+): Promise<BridgeRow[]> {
+  if (isMockMode()) {
+    const { MOCK_BRIDGE_DATA } = await import("./mock-data");
+    return MOCK_BRIDGE_DATA;
+  }
+  const { queryBridge } = await import("./bigquery");
+  return queryBridge(date1, date2);
+}
+
+export async function getAvailableDates(): Promise<string[]> {
+  if (isMockMode()) {
+    const { MOCK_DATES } = await import("./mock-data");
+    return MOCK_DATES;
+  }
+  const { queryDates } = await import("./bigquery");
+  return queryDates();
+}
+
+export async function getKPIListingData(
+  kpiKey: string,
+  date: string
+): Promise<KPIListingResponse> {
+  if (isMockMode()) {
+    const { generateMockKPIListing } = await import("./mock-data");
+    const rows = generateMockKPIListing(kpiKey, date);
+    const totalValue = rows.reduce((sum, r) => sum + r.bbl_total, 0);
+    return { kpi: kpiKey, date, rows, totalCount: rows.length, totalValue };
+  }
+  const { queryKPIListing } = await import("./bigquery");
+  return queryKPIListing(kpiKey, date);
+}
+
+export async function getAgreementTimeline(
+  agreementNumber: string,
+  date1: string,
+  date2: string
+): Promise<AgreementTimelineResponse> {
+  if (isMockMode()) {
+    const { generateMockTimeline } = await import("./mock-data");
+    const rows = generateMockTimeline(agreementNumber, date1, date2);
+    return { rows };
+  }
+  const { queryAgreementTimeline } = await import("./bigquery");
+  return queryAgreementTimeline(agreementNumber, date1, date2);
+}
+
+export async function getBridgeDrilldownData(
+  date1: string,
+  date2: string,
+  sort: number
+): Promise<BridgeDrilldownResponse> {
+  if (isMockMode()) {
+    // Mock mode returns empty drilldown
+    return { bucket: String(sort), date1, date2, rows: [], totalCount: 0, totalBblChange: 0 };
+  }
+  const { queryBridgeDrilldown } = await import("./bigquery");
+  return queryBridgeDrilldown(date1, date2, sort);
+}
+
+export async function getDataQualityData(
+  days: number
+): Promise<DataQualityRow[]> {
+  if (isMockMode()) {
+    const { generateMockDataQuality } = await import("./mock-data");
+    return generateMockDataQuality(days);
+  }
+  const { queryDataQuality } = await import("./bigquery");
+  return queryDataQuality(days) as Promise<DataQualityRow[]>;
+}
+
+// ─── Forecast ──────────────────────────────────────────────────────────────
+
+export async function getForecastTrainingData(
+  days: number
+): Promise<ForecastTrainingDataResponse> {
+  if (isMockMode()) {
+    const { generateMockTrainingData } = await import("./forecast-mock");
+    const rows = generateMockTrainingData();
+    return {
+      rows,
+      latestDate: rows.length > 0 ? rows[rows.length - 1].snapshot_date : "",
+    };
+  }
+  const { queryForecastDecomposition } = await import("./bigquery");
+  return queryForecastDecomposition(days);
+}
+
+export async function runForecastModel(
+  horizon: number
+): Promise<ForecastRunResponse> {
+  if (isMockMode()) {
+    const { generateMockForecastResult, generateMockBacktest, generateMockTrainingData } = await import(
+      "./forecast-mock"
+    );
+    return {
+      forecast: generateMockForecastResult(),
+      backtest: generateMockBacktest(),
+      trainingData: generateMockTrainingData(),
+    };
+  }
+  const { queryForecastDecomposition, queryQuilamBBLHistory, queryQuilamDecomposition } = await import("./bigquery");
+  const { getOrRunForecast, computeBacktest } = await import("./forecast");
+
+  // Fetch Honeybear component data (training) + Quilam BBL actuals + Quilam decomposition in parallel
+  const [trainingResponse, quilamActuals, quilamDecomp] = await Promise.all([
+    queryForecastDecomposition(500),
+    queryQuilamBBLHistory(),
+    queryQuilamDecomposition(),
+  ]);
+
+  // Train on Honeybear components, but use Quilam BBL as the actual line + starting point
+  const forecast = await getOrRunForecast(trainingResponse.rows, horizon, quilamActuals);
+  const backtest = computeBacktest(forecast.actual, forecast.forecast);
+  // Return Quilam decomposition for display (actual rows), not Honeybear training data
+  return { forecast, backtest, trainingData: quilamDecomp.rows };
+}
+
+export async function getBacktestData(): Promise<BacktestResult> {
+  const { backtest } = await runForecastModel(90);
+  return backtest ?? { metrics: null, variance: [] };
+}

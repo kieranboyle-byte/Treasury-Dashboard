@@ -39,3 +39,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# forecast self-correction data
+data/forecast-snapshot.json
+data/forecast-corrections.json
