@@ -77,4 +77,38 @@ describe("convertToCSV", () => {
     expect(lines[1]).toBe('1,"Alice"');
     expect(lines[2]).toBe('2,"Bob"');
   });
+
+  describe("formula injection protection", () => {
+    it("prefixes = with tab", () => {
+      const rows = [{ name: "=cmd('calc')" }];
+      const csv = convertToCSV(rows);
+      expect(csv).toContain('\t=cmd');
+    });
+    it("prefixes + with tab", () => {
+      const rows = [{ name: "+1234" }];
+      const csv = convertToCSV(rows);
+      expect(csv).toContain('\t+1234');
+    });
+    it("prefixes - with tab", () => {
+      const rows = [{ name: "-1234" }];
+      const csv = convertToCSV(rows);
+      expect(csv).toContain('\t-1234');
+    });
+    it("prefixes @ with tab", () => {
+      const rows = [{ name: "@SUM(A1)" }];
+      const csv = convertToCSV(rows);
+      expect(csv).toContain('\t@SUM');
+    });
+  });
+
+  describe("special value handling", () => {
+    it("handles NaN as empty value", () => {
+      const rows = [{ value: NaN }];
+      const csv = convertToCSV(rows);
+      // NaN is non-finite, so formatCSVValue returns ""
+      // The CSV line should be the header followed by an empty data field
+      const lines = csv.split("\n");
+      expect(lines[1]).toBe("");
+    });
+  });
 });

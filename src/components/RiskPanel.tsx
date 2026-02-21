@@ -25,10 +25,9 @@ function RiskKPI({ label, value, sub, color = "text-slate-100" }: { label: strin
   );
 }
 
-function RiskSummary({ startBBL, var30, var90: _var90, forecast }: {
+function RiskSummary({ startBBL, var30, forecast }: {
   startBBL: number;
   var30: VaRResult | null;
-  var90: VaRResult | null;
   forecast: ForecastResult;
 }) {
   const [open, setOpen] = useState(false);
@@ -149,7 +148,7 @@ export default function RiskPanel({ forecast }: RiskPanelProps) {
 
   return (
     <div className="space-y-6">
-      <RiskSummary startBBL={startBBL} var30={var30} var90={var90} forecast={forecast} />
+      <RiskSummary startBBL={startBBL} var30={var30} forecast={forecast} />
 
       {/* Downside Risk */}
       <div>

@@ -93,7 +93,7 @@ describe("formatters", () => {
     });
 
     it("formats negative millions", () => {
-      expect(formatCurrencyCompact(-1_500_000)).toBe("£-1.5M");
+      expect(formatCurrencyCompact(-1_500_000)).toBe("-£1.5M");
     });
   });
 
@@ -129,6 +129,30 @@ describe("formatters", () => {
 
     it("handles single word", () => {
       expect(formatDriverLabel("originations")).toBe("Originations");
+    });
+  });
+
+  describe("non-finite inputs", () => {
+    it("formatCurrency returns em dash for NaN", () => {
+      expect(formatCurrency(NaN)).toBe("—");
+    });
+    it("formatCurrency returns em dash for Infinity", () => {
+      expect(formatCurrency(Infinity)).toBe("—");
+    });
+    it("formatCurrencyCompact returns em dash for NaN", () => {
+      expect(formatCurrencyCompact(NaN)).toBe("—");
+    });
+    it("formatPercent returns em dash for NaN", () => {
+      expect(formatPercent(NaN)).toBe("—");
+    });
+    it("formatCount returns em dash for Infinity", () => {
+      expect(formatCount(Infinity)).toBe("—");
+    });
+    it("formatHeadroom returns em dash for NaN", () => {
+      expect(formatHeadroom(NaN)).toBe("—");
+    });
+    it("formatCurrencyAxis returns em dash for -Infinity", () => {
+      expect(formatCurrencyAxis(-Infinity)).toBe("—");
     });
   });
 

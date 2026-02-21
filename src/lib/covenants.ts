@@ -23,7 +23,8 @@ export const COVENANTS: CovenantDef[] = [
 
 export function getCovenantStatus(actual: number, threshold: number): CovenantStatus {
   if (actual > threshold) return "BREACH";
-  if (threshold - actual < 3) return "TIGHT";
+  const tightMargin = Math.max(1, threshold * 0.15);
+  if (threshold - actual < tightMargin) return "TIGHT";
   return "OK";
 }
 

@@ -52,18 +52,20 @@ export function formatDisplayDate(dateStr: string): string {
 export function formatCurrencyCompact(value: number): string {
   if (!Number.isFinite(value)) return "—";
   const abs = Math.abs(value);
-  if (abs >= 1e6) return `£${(value / 1e6).toFixed(1)}M`;
-  if (abs >= 1e3) return `£${(value / 1e3).toFixed(0)}k`;
-  return `£${Math.round(value).toLocaleString()}`;
+  const sign = value < 0 ? "-" : "";
+  if (abs >= 1e6) return `${sign}£${(abs / 1e6).toFixed(1)}M`;
+  if (abs >= 1e3) return `${sign}£${(abs / 1e3).toFixed(0)}k`;
+  return `${sign}£${Math.round(abs).toLocaleString()}`;
 }
 
 /** Y-axis formatter for charts: £81M / £226k / £500 */
 export function formatCurrencyAxis(value: number): string {
   if (!Number.isFinite(value)) return "—";
   const abs = Math.abs(value);
-  if (abs >= 1e6) return `£${(value / 1e6).toFixed(0)}M`;
-  if (abs >= 1e3) return `£${(value / 1e3).toFixed(0)}k`;
-  return `£${Math.round(value)}`;
+  const sign = value < 0 ? "-" : "";
+  if (abs >= 1e6) return `${sign}£${(abs / 1e6).toFixed(0)}M`;
+  if (abs >= 1e3) return `${sign}£${(abs / 1e3).toFixed(0)}k`;
+  return `${sign}£${Math.round(abs)}`;
 }
 
 /** Short date tick for charts: "3 Feb" */

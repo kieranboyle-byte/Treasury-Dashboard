@@ -6,6 +6,8 @@ import { formatCurrencyDecimal, formatPercent } from "@/lib/formatters";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import ErrorBanner from "@/components/ErrorBanner";
+import { Spinner } from "@/components/Spinner";
+import { ModalPortal } from "./ModalPortal";
 
 interface BridgeDrilldownModalProps {
   sort: number;
@@ -136,6 +138,7 @@ export default function BridgeDrilldownModal({
     sortField === field ? (sortDir === "asc" ? " \u25B2" : " \u25BC") : "";
 
   return (
+    <ModalPortal>
     <div
       className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
@@ -173,7 +176,7 @@ export default function BridgeDrilldownModal({
         <div className="flex-1 overflow-auto px-6 py-4">
           {isLoading ? (
             <div className="flex items-center justify-center py-20">
-              <div className="animate-spin h-8 w-8 border-4 border-slate-700 border-t-blue-400 rounded-full" role="status" aria-label="Loading" />
+              <Spinner />
             </div>
           ) : fetchError ? (
             <div className="py-10">
@@ -301,6 +304,7 @@ export default function BridgeDrilldownModal({
         </div>
       </div>
     </div>
+    </ModalPortal>
   );
 }
 

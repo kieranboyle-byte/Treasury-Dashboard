@@ -55,6 +55,7 @@ export async function GET(request: NextRequest) {
       );
       return new NextResponse(csv, {
         headers: {
+          ...CACHE_HEADERS,
           "Content-Type": "text/csv",
           "Content-Disposition": `attachment; filename="kpi-${kpi}-${date}.csv"`,
         },

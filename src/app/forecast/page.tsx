@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { ForecastRunResponse, ForecastPoint, ReforecastVarianceRow } from "@/types";
 import FanChart from "@/components/FanChart";
 import ForecastKPIGrid from "@/components/ForecastKPIGrid";
@@ -11,6 +11,7 @@ import DataMaturityBar from "@/components/DataMaturityBar";
 import CollapsiblePanel from "@/components/CollapsiblePanel";
 import ComingSoon from "@/components/ComingSoon";
 import ErrorBanner from "@/components/ErrorBanner";
+import { Spinner } from "@/components/Spinner";
 import { useEntity } from "@/contexts/EntityContext";
 import { useFetch } from "@/hooks/useFetch";
 import { formatCurrencyCompact } from "@/lib/formatters";
@@ -128,18 +129,30 @@ function ModelSummaryPanel({ forecast, backtest }: { forecast: ForecastRunRespon
 
 export default function ForecastPage() {
   const { entity, entityLabel } = useEntity();
-  const { data, isLoading, error, refetch } = useFetch<ForecastRunResponse>(
+  const { data, isLoading, error, refetch, mutate } = useFetch<ForecastRunResponse>(
     "/api/forecast/run?horizon=150"
   );
   const [previousForecast, setPreviousForecast] = useState<ForecastPoint[] | undefined>(undefined);
   const [reforecastVariance, setReforecastVariance] = useState<ReforecastVarianceRow[] | undefined>(undefined);
   const [isReforecasting, setIsReforecasting] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
+  const reforecastAbortRef = useRef<AbortController | null>(null);
+
+  // Abort in-flight reforecast on unmount
+  useEffect(() => {
+    return () => { reforecastAbortRef.current?.abort(); };
+  }, []);
 
   const handleReforecast = useCallback(async () => {
+    reforecastAbortRef.current?.abort();
+    const controller = new AbortController();
+    reforecastAbortRef.current = controller;
+
     setIsReforecasting(true);
     try {
-      const res = await fetch("/api/forecast/run?horizon=150&reforecast=true");
+      const res = await fetch("/api/forecast/run?horizon=150&reforecast=true", {
+        signal: controller.signal,
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const newData: ForecastRunResponse = await res.json();
 
@@ -153,25 +166,22 @@ export default function ForecastPage() {
         setReforecastVariance(newData.reforecastVariance);
       }
 
-      // Trigger useFetch to pick up the new cached data
-      refetch();
+      // Update useFetch data directly — avoids a redundant second fetch + UI flash
+      mutate(newData);
     } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return;
       console.error("Reforecast failed:", err);
     } finally {
       setIsReforecasting(false);
     }
-  }, [refetch]);
+  }, [mutate]);
 
   if (entity !== "quilam") return <ComingSoon entity={entityLabel} />;
 
   if (isLoading && !data) {
     return (
       <div className="flex flex-col items-center justify-center py-20 gap-3">
-        <div
-          className="animate-spin h-8 w-8 border-4 border-slate-700 border-t-blue-400 rounded-full"
-          role="status"
-          aria-label="Loading"
-        />
+        <Spinner />
         <p className="text-sm text-slate-400">Running forecast model...</p>
       </div>
     );
@@ -226,7 +236,7 @@ export default function ForecastPage() {
         >
           {isReforecasting ? (
             <span className="flex items-center gap-2">
-              <span className="animate-spin h-3.5 w-3.5 border-2 border-slate-500 border-t-white rounded-full" />
+              <Spinner className="h-3.5 w-3.5" />
               Reforecasting...
             </span>
           ) : (

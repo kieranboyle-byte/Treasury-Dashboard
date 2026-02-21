@@ -7,6 +7,8 @@ interface UseFetchResult<T> {
   isLoading: boolean;
   error: string | null;
   refetch: () => void;
+  /** Directly replace the cached data without re-fetching */
+  mutate: (updater: T | ((prev: T | null) => T | null)) => void;
 }
 
 const FETCH_TIMEOUT_MS = 30_000; // 30 second timeout
@@ -14,6 +16,7 @@ const FETCH_TIMEOUT_MS = 30_000; // 30 second timeout
 /**
  * Reusable fetch hook with error handling, AbortController, and timeout.
  * Cancels in-flight requests when deps change or component unmounts.
+ * On refetch, preserves the existing data to avoid UI flash.
  */
 export function useFetch<T>(url: string | null): UseFetchResult<T> {
   const [data, setData] = useState<T | null>(null);
@@ -21,6 +24,7 @@ export function useFetch<T>(url: string | null): UseFetchResult<T> {
   const [error, setError] = useState<string | null>(null);
   const fetchCount = useRef(0);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const isInitialFetch = useRef(true);
 
   const doFetch = useCallback(() => {
     // Cancel any in-flight request (from refetch or effect re-run)
@@ -39,7 +43,13 @@ export function useFetch<T>(url: string | null): UseFetchResult<T> {
 
     setIsLoading(true);
     setError(null);
-    setData(null);
+
+    // Only clear data on the very first fetch; subsequent refetches keep
+    // the existing data visible to avoid UI flash (stale-while-revalidate).
+    if (isInitialFetch.current) {
+      setData(null);
+      isInitialFetch.current = false;
+    }
 
     fetch(url, { signal: controller.signal })
       .then(async (r) => {
@@ -54,7 +64,7 @@ export function useFetch<T>(url: string | null): UseFetchResult<T> {
         if (id === fetchCount.current) {
           // Check for API-level error responses
           if (d && typeof d === "object" && "error" in d) {
-            throw new Error((d as Record<string, string>).error);
+            throw new Error((d as { error: string }).error);
           }
           setData(d);
           setIsLoading(false);
@@ -82,6 +92,8 @@ export function useFetch<T>(url: string | null): UseFetchResult<T> {
   }, [url]);
 
   useEffect(() => {
+    // Reset initial fetch flag when URL changes
+    isInitialFetch.current = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- fetching external data is the intended use of effects
     const cleanup = doFetch();
     return cleanup;
@@ -91,5 +103,13 @@ export function useFetch<T>(url: string | null): UseFetchResult<T> {
     doFetch();
   }, [doFetch]);
 
-  return { data, isLoading, error, refetch };
+  const mutate = useCallback((updater: T | ((prev: T | null) => T | null)) => {
+    if (typeof updater === "function") {
+      setData(updater as (prev: T | null) => T | null);
+    } else {
+      setData(updater);
+    }
+  }, []);
+
+  return { data, isLoading, error, refetch, mutate };
 }

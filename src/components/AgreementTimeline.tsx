@@ -11,6 +11,7 @@ import {
 } from "@/types";
 import { buildTimeline, computeTimelineSummary } from "@/lib/timeline";
 import { formatCurrencyDecimal, formatDisplayDate } from "@/lib/formatters";
+import { Spinner } from "@/components/Spinner";
 
 interface AgreementTimelineProps {
   availableDates: string[];
@@ -229,7 +230,7 @@ export default function AgreementTimeline({ availableDates }: AgreementTimelineP
           {/* Loading */}
           {isLoading && (
             <div className="flex items-center justify-center py-10">
-              <div className="animate-spin h-6 w-6 border-4 border-slate-700 border-t-blue-400 rounded-full" role="status" aria-label="Loading" />
+              <Spinner className="h-6 w-6" />
             </div>
           )}
 

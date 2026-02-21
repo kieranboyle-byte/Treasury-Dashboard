@@ -7,6 +7,8 @@ import { formatCurrency, formatPercent } from "@/lib/formatters";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import ErrorBanner from "@/components/ErrorBanner";
+import { Spinner } from "@/components/Spinner";
+import { ModalPortal } from "./ModalPortal";
 
 interface DrilldownModalProps {
   covenant: string;
@@ -130,6 +132,7 @@ export default function DrilldownModal({
   }
 
   return (
+    <ModalPortal>
     <div
       className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
       onClick={(e) => {
@@ -160,7 +163,7 @@ export default function DrilldownModal({
         <div className="flex-1 overflow-auto px-6 py-4">
           {isLoading ? (
             <div className="flex items-center justify-center py-20">
-              <div className="animate-spin h-8 w-8 border-4 border-slate-700 border-t-blue-400 rounded-full" role="status" aria-label="Loading" />
+              <Spinner />
             </div>
           ) : data ? (
             <>
@@ -265,5 +268,6 @@ export default function DrilldownModal({
         </div>
       </div>
     </div>
+    </ModalPortal>
   );
 }

@@ -1,4 +1,5 @@
 import { SearchRow, SearchGroupRow, SearchResponse, SearchFilters } from "@/types";
+import { seededRandom } from "./mock-data";
 
 // ─── Mock dates (combining PPR-era and HB-era) ────────────────────────────────
 
@@ -20,15 +21,6 @@ const ASSETS = ["Phone", "Console", "Monitor", "TV", "Tablet"];
 const MERCHANTS = ["Samsung", "Sony PlayStation Flex", "Apple", "Dyson", "Lenovo"];
 const TERMS = [1, 12, 24, 36];
 const MOVEMENT_TYPES = ["Origination", "Cancellation", "Default", "Cure", "Amortisation"];
-
-/** Deterministic pseudo-random from seed */
-function seededRandom(seed: number): () => number {
-  let s = seed;
-  return () => {
-    s = (s * 16807 + 0) % 2147483647;
-    return s / 2147483647;
-  };
-}
 
 function generateMockSearchRow(index: number, mode: "snapshot" | "movements"): SearchRow {
   const rand = seededRandom(index * 17 + 42);

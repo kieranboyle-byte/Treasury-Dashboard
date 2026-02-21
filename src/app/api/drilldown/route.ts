@@ -45,6 +45,7 @@ export async function GET(request: NextRequest) {
       const csv = convertToCSV(data.rows as unknown as Record<string, unknown>[]);
       return new NextResponse(csv, {
         headers: {
+          ...CACHE_HEADERS,
           "Content-Type": "text/csv",
           "Content-Disposition": `attachment; filename="drilldown-${code}-${date}.csv"`,
         },

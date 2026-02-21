@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { CovenantSnapshot, KPICardData } from "@/types";
 import { computeKPIs, computeCovenantRows } from "@/lib/compute";
 import { formatDisplayDate } from "@/lib/formatters";
@@ -11,6 +11,7 @@ import KPIDrilldownModal from "@/components/KPIDrilldownModal";
 import KPIAllReportModal from "@/components/KPIAllReportModal";
 import ComingSoon from "@/components/ComingSoon";
 import ErrorBanner from "@/components/ErrorBanner";
+import { Spinner } from "@/components/Spinner";
 import { useEntity } from "@/contexts/EntityContext";
 import { useFetch } from "@/hooks/useFetch";
 
@@ -26,6 +27,14 @@ export default function DashboardPage() {
   // Derive selected date from data — falls back to latest date if selection is stale
   const defaultDate = data && data.length > 0 ? data[0]._snapshot_date : "";
   const [selectedDate, setSelectedDate] = useState<string>("");
+
+  // Sync selectedDate to default on first data load
+  useEffect(() => {
+    if (data && data.length > 0 && !selectedDate) {
+      setSelectedDate(data[0]._snapshot_date);
+    }
+  }, [data, selectedDate]);
+
   const dateStillValid = data?.some((d) => d._snapshot_date === selectedDate) ?? false;
   const effectiveDate = (selectedDate && dateStillValid) ? selectedDate : defaultDate;
 
@@ -47,7 +56,7 @@ export default function DashboardPage() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <div className="animate-spin h-8 w-8 border-4 border-slate-700 border-t-blue-400 rounded-full" role="status" aria-label="Loading" />
+        <Spinner />
       </div>
     );
   }

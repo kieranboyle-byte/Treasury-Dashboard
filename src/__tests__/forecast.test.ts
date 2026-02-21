@@ -132,10 +132,9 @@ describe("Linear Algebra", () => {
       expect(dot([0, 0, 0], [1, 2, 3])).toBe(0);
     });
 
-    it("handles mismatched lengths safely (uses shorter)", () => {
-      // [1,2] · [3,4,5] should compute 1*3 + 2*4 = 11, ignoring the extra 5
-      expect(dot([1, 2], [3, 4, 5])).toBe(11);
-      expect(dot([3, 4, 5], [1, 2])).toBe(11);
+    it("throws on mismatched lengths", () => {
+      expect(() => dot([1, 2], [3, 4, 5])).toThrow("dimension mismatch");
+      expect(() => dot([3, 4, 5], [1, 2])).toThrow("dimension mismatch");
     });
   });
 

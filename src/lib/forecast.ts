@@ -32,10 +32,12 @@ import {
 // ─── Linear Algebra Helpers ──────────────────────────────────────────────────
 
 export function dot(a: number[], b: number[]): number {
-  const len = Math.min(a.length, b.length);
-  let sum = 0;
-  for (let i = 0; i < len; i++) sum += a[i] * b[i];
-  return sum;
+  if (a.length !== b.length) {
+    throw new Error(`dot: dimension mismatch (${a.length} vs ${b.length})`);
+  }
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+  return s;
 }
 
 export function transpose(A: number[][]): number[][] {
@@ -117,17 +119,15 @@ export function ridgeRegression(
   if (n === 0) return { coefficients: [], rSquared: 0 };
   const p = X[0].length;
 
-  // Sanitise inputs: NaN/Infinity in any cell corrupts the entire solve
-  for (let i = 0; i < n; i++) {
-    y[i] = sanitise(y[i]);
-    w[i] = sanitise(w[i]);
-    for (let j = 0; j < p; j++) X[i][j] = sanitise(X[i][j]);
-  }
+  // Clone inputs to avoid mutating the caller's arrays
+  const ys = y.map(sanitise);
+  const ws = w.map(sanitise);
+  const Xs = X.map(row => row.map(sanitise));
 
   // Build weighted X and y
-  const sqrtW = w.map(Math.sqrt);
-  const Xw = X.map((row, i) => row.map((v) => v * sqrtW[i]));
-  const yw = y.map((v, i) => v * sqrtW[i]);
+  const sqrtW = ws.map(Math.sqrt);
+  const Xw = Xs.map((row, i) => row.map((v) => v * sqrtW[i]));
+  const yw = ys.map((v, i) => v * sqrtW[i]);
 
   // XtWX + λI
   const XtX: number[][] = Array.from({ length: p }, () => new Array(p).fill(0));
@@ -148,11 +148,11 @@ export function ridgeRegression(
   const coefficients = backwardSolve(Lt, z);
 
   // Compute R²
-  const yHat = X.map((row) => dot(row, coefficients));
-  const wSum = w.reduce((a, b) => a + b, 0);
-  const yMeanW = y.reduce((s, v, i) => s + v * w[i], 0) / wSum;
-  const ssTot = y.reduce((s, v, i) => s + w[i] * (v - yMeanW) ** 2, 0);
-  const ssRes = y.reduce((s, v, i) => s + w[i] * (v - yHat[i]) ** 2, 0);
+  const yHat = Xs.map((row) => dot(row, coefficients));
+  const wSum = ws.reduce((a, b) => a + b, 0);
+  const yMeanW = ys.reduce((s, v, i) => s + v * ws[i], 0) / wSum;
+  const ssTot = ys.reduce((s, v, i) => s + ws[i] * (v - yMeanW) ** 2, 0);
+  const ssRes = ys.reduce((s, v, i) => s + ws[i] * (v - yHat[i]) ** 2, 0);
   const rSquared = ssTot > 0 ? 1 - ssRes / ssTot : 0;
 
   return { coefficients, rSquared };
@@ -202,9 +202,8 @@ export function buildFeatures(
   const n = data.length;
   // Pre-compute raw values for this driver
   const rawVals: number[] = data.map((row, i) => {
-    if (driver.modelType === "rate" && i > 0) {
-      const prevBBL = data[i - 1].bbl_total;
-      // Guard: avoid division by zero / near-zero BBL
+    if (driver.modelType === "rate") {
+      const prevBBL = i > 0 ? data[i - 1].bbl_total : data[i].bbl_total;
       if (prevBBL <= 0) return 0;
       return row[driver.name] / prevBBL;
     }
@@ -1253,7 +1252,7 @@ export function runMonteCarlo(
   // all BBL movements.
   //
   // For each rolling 7-day window we compute:
-  //   observedTarget = sum of (observedNetByDow[dow] × monthMult) for those 7 days
+  //   observedTarget = sum of (observedNetByDow[dow] × fMonthMult) for those 7 days
   //   componentTotal = sum of rawComponentNet for those 7 days
   //   scaleFactor = observedTarget / componentTotal
   //
@@ -1327,11 +1326,15 @@ export function runMonteCarlo(
     // because originations are much larger than the net (orig / net ≈
     // origToNetRatio), the NET grows faster than originations.  We use an
     // amplified multiplier: netGrowthMult = 1 + origToNetRatio × (origGrowth − 1).
+    // bookGrowth already provides mild positive feedback (detBBL rises →
+    // dayNet scales up), so we subtract that effect to avoid double-counting.
     // Applied only on positive-net days (origination-dominated); negative
     // days (weekends, outflow spikes) are left unchanged.
     const tOrigGrowth = Math.pow(1 + monthlyGrowthRate, t / 30);
-    const netGrowthMult = 1 + origToNetRatio * (tOrigGrowth - 1);
-    if (dayNet > 0) {
+    const rawNetGrowth = 1 + origToNetRatio * (tOrigGrowth - 1);
+    // bookGrowth already amplifies dayNet; net out its contribution
+    const netGrowthMult = bookGrowth > 0 ? rawNetGrowth / bookGrowth : rawNetGrowth;
+    if (dayNet > 0 && netGrowthMult > 1) {
       dayNet *= netGrowthMult;
     }
 
@@ -1344,46 +1347,44 @@ export function runMonteCarlo(
     // Honeybear model predictions (which can produce negative originations
     // or positive defaults when the scaling factor flips signs).
 
-    // T-1: activity day = forecast date - 1
-    const [fy2, fmo2, fdy2] = dateStr.split("-").map(Number);
-    const fActivity2 = new Date(Date.UTC(fy2, fmo2 - 1, fdy2 - 1));
-    const fDow2 = fActivity2.getUTCDay();
-    const fMonth2 = fActivity2.getUTCMonth();
-    const monthMult = monthlySeasonality[fMonth2] ?? 1.0;
-
-    // Compounding growth multiplier: (1 + g)^(t/30) where g is monthly growth rate
+    // NOTE: Decomposition growth (growthMult on originations only) is
+    // economically correct for displaying component contributions but will
+    // not exactly sum to the BBL trajectory change, which uses the amplified
+    // netGrowthMult.  This is intentional — the decomposition shows the
+    // driver-level story while the BBL trajectory captures the full
+    // compounding effect.
     const growthMult = Math.pow(1 + monthlyGrowthRate, t / 30);
 
     // Per-term origination counts (with seasonal + growth scaling)
-    const origCnt12m = Math.max(0, Math.round((countsByDow.origination_12m[fDow2] ?? 0) * monthMult * growthMult));
-    const origCnt24m = Math.max(0, Math.round((countsByDow.origination_24m[fDow2] ?? 0) * monthMult * growthMult));
-    const origCnt36m = Math.max(0, Math.round((countsByDow.origination_36m[fDow2] ?? 0) * monthMult * growthMult));
-    const origCntMr = Math.max(0, Math.round((countsByDow.origination_monthly_rolling[fDow2] ?? 0) * monthMult * growthMult));
-    const origCntMon = Math.max(0, Math.round((countsByDow.origination_monitor[fDow2] ?? 0) * monthMult * growthMult));
+    const origCnt12m = Math.max(0, Math.round((countsByDow.origination_12m[fDow] ?? 0) * fMonthMult * growthMult));
+    const origCnt24m = Math.max(0, Math.round((countsByDow.origination_24m[fDow] ?? 0) * fMonthMult * growthMult));
+    const origCnt36m = Math.max(0, Math.round((countsByDow.origination_36m[fDow] ?? 0) * fMonthMult * growthMult));
+    const origCntMr = Math.max(0, Math.round((countsByDow.origination_monthly_rolling[fDow] ?? 0) * fMonthMult * growthMult));
+    const origCntMon = Math.max(0, Math.round((countsByDow.origination_monitor[fDow] ?? 0) * fMonthMult * growthMult));
     const totalOrigCount = origCnt12m + origCnt24m + origCnt36m + origCntMr + origCntMon;
 
     // Per-term cancellation counts (seasonal only — outflows grow via bookGrowth, not growth rate)
-    const cancCnt12m = Math.max(0, Math.round((countsByDow.cancellation_12m[fDow2] ?? 0) * monthMult));
-    const cancCnt24m = Math.max(0, Math.round((countsByDow.cancellation_24m[fDow2] ?? 0) * monthMult));
-    const cancCnt36m = Math.max(0, Math.round((countsByDow.cancellation_36m[fDow2] ?? 0) * monthMult));
-    const cancCntMr = Math.max(0, Math.round((countsByDow.cancellation_monthly_rolling[fDow2] ?? 0) * monthMult));
-    const cancCntMon = Math.max(0, Math.round((countsByDow.cancellation_monitor[fDow2] ?? 0) * monthMult));
+    const cancCnt12m = Math.max(0, Math.round((countsByDow.cancellation_12m[fDow] ?? 0) * fMonthMult));
+    const cancCnt24m = Math.max(0, Math.round((countsByDow.cancellation_24m[fDow] ?? 0) * fMonthMult));
+    const cancCnt36m = Math.max(0, Math.round((countsByDow.cancellation_36m[fDow] ?? 0) * fMonthMult));
+    const cancCntMr = Math.max(0, Math.round((countsByDow.cancellation_monthly_rolling[fDow] ?? 0) * fMonthMult));
+    const cancCntMon = Math.max(0, Math.round((countsByDow.cancellation_monitor[fDow] ?? 0) * fMonthMult));
     const totalCancCount = cancCnt12m + cancCnt24m + cancCnt36m + cancCntMr + cancCntMon;
 
     // Per-term default counts (seasonal only — outflows grow via bookGrowth, not growth rate)
-    const defCnt12m = Math.max(0, Math.round((countsByDow.default_12m[fDow2] ?? 0) * monthMult));
-    const defCnt24m = Math.max(0, Math.round((countsByDow.default_24m[fDow2] ?? 0) * monthMult));
-    const defCnt36m = Math.max(0, Math.round((countsByDow.default_36m[fDow2] ?? 0) * monthMult));
-    const defCntMr = Math.max(0, Math.round((countsByDow.default_monthly_rolling[fDow2] ?? 0) * monthMult));
-    const defCntMon = Math.max(0, Math.round((countsByDow.default_monitor[fDow2] ?? 0) * monthMult));
+    const defCnt12m = Math.max(0, Math.round((countsByDow.default_12m[fDow] ?? 0) * fMonthMult));
+    const defCnt24m = Math.max(0, Math.round((countsByDow.default_24m[fDow] ?? 0) * fMonthMult));
+    const defCnt36m = Math.max(0, Math.round((countsByDow.default_36m[fDow] ?? 0) * fMonthMult));
+    const defCntMr = Math.max(0, Math.round((countsByDow.default_monthly_rolling[fDow] ?? 0) * fMonthMult));
+    const defCntMon = Math.max(0, Math.round((countsByDow.default_monitor[fDow] ?? 0) * fMonthMult));
     const totalDefCount = defCnt12m + defCnt24m + defCnt36m + defCntMr + defCntMon;
 
     // Component GBP totals: originations grow with business (growthMult),
     // outflows (amort, canc, def) grow only via bookGrowth (bigger existing book).
-    const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow2] ?? 0) * monthMult * bookGrowth * growthMult);
-    const totalAmortGbp = Math.max(0, Math.abs((observedAmortByDow[fDow2] ?? 0) * monthMult * bookGrowth));
-    const totalCancGbp = Math.max(0, Math.abs((observedCancByDow[fDow2] ?? 0) * monthMult * bookGrowth));
-    const totalDefGbp = Math.max(0, Math.abs((observedDefByDow[fDow2] ?? 0) * monthMult * bookGrowth));
+    const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow] ?? 0) * fMonthMult * bookGrowth * growthMult);
+    const totalAmortGbp = Math.max(0, Math.abs((observedAmortByDow[fDow] ?? 0) * fMonthMult * bookGrowth));
+    const totalCancGbp = Math.max(0, Math.abs((observedCancByDow[fDow] ?? 0) * fMonthMult * bookGrowth));
+    const totalDefGbp = Math.max(0, Math.abs((observedDefByDow[fDow] ?? 0) * fMonthMult * bookGrowth));
 
     const origAov = totalOrigCount > 0 ? totalOrigGbp / totalOrigCount : 0;
 
@@ -1415,11 +1416,11 @@ export function runMonteCarlo(
 
     // Per-term origination metrics from DOW averages
     const tmByDow = countsByDow.term_metrics_by_dow;
-    const tm12m = tmByDow["12m"]?.[fDow2] ?? ZERO_TERM_METRICS;
-    const tm24m = tmByDow["24m"]?.[fDow2] ?? ZERO_TERM_METRICS;
-    const tm36m = tmByDow["36m"]?.[fDow2] ?? ZERO_TERM_METRICS;
-    const tmMr = tmByDow["monthly_rolling"]?.[fDow2] ?? ZERO_TERM_METRICS;
-    const tmMon = tmByDow["monitor"]?.[fDow2] ?? ZERO_TERM_METRICS;
+    const tm12m = tmByDow["12m"]?.[fDow] ?? ZERO_TERM_METRICS;
+    const tm24m = tmByDow["24m"]?.[fDow] ?? ZERO_TERM_METRICS;
+    const tm36m = tmByDow["36m"]?.[fDow] ?? ZERO_TERM_METRICS;
+    const tmMr = tmByDow["monthly_rolling"]?.[fDow] ?? ZERO_TERM_METRICS;
+    const tmMon = tmByDow["monitor"]?.[fDow] ?? ZERO_TERM_METRICS;
 
     dailyDriverPredictions.push({
       date: dateStr,
@@ -1899,8 +1900,12 @@ export function generateForecast(
   {
     const weekdayOrigSum = [1, 2, 3, 4, 5].reduce((s, d) => s + (observedOrigByDow[d] ?? 0), 0);
     const weekdayNetSum = [1, 2, 3, 4, 5].reduce((s, d) => s + (observedNetByDow[d] ?? 0), 0);
-    if (weekdayNetSum > 0 && weekdayOrigSum > 0) {
-      origToNetRatio = Math.min(8, weekdayOrigSum / weekdayNetSum);  // cap at 8× to prevent extreme amplification
+    // Only amplify when the net is a meaningful fraction of originations.
+    // For very small nets (mature/flat books), the ratio would be extreme
+    // and produce unrealistic growth amplification.
+    const netIsSignificant = weekdayNetSum > 0 && weekdayNetSum > weekdayOrigSum * 0.05;
+    if (netIsSignificant && weekdayOrigSum > 0) {
+      origToNetRatio = Math.min(6, weekdayOrigSum / weekdayNetSum);
     }
   }
 
@@ -2080,8 +2085,8 @@ export function generateForecast(
     const featureRows = buildFeatures(sorted, driverConfig);
     // Compute raw values for trailing buffer (same logic as buildFeatures)
     const rawVals: number[] = sorted.map((row, i) => {
-      if (driverConfig.modelType === "rate" && i > 0) {
-        const prevBBL = sorted[i - 1].bbl_total;
+      if (driverConfig.modelType === "rate") {
+        const prevBBL = i > 0 ? sorted[i - 1].bbl_total : sorted[i].bbl_total;
         if (prevBBL <= 0) return 0;
         return row[driverConfig.name] / prevBBL;
       }

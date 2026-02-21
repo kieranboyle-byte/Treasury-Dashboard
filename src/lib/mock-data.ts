@@ -36,13 +36,13 @@ function interpolateSnapshots(): CovenantSnapshot[] {
     for (const key of NUMERIC_KEYS) {
       const v0 = jan31[key] as number;
       const v1 = feb17[key] as number;
-      const interpolated = v0 + (v1 - v0) * t;
+      const interpolatedValue = v0 + (v1 - v0) * t;
 
       // Round percentages to 2dp, large numbers to whole
       if (key.endsWith("_pct")) {
-        snapshot[key] = Math.round(interpolated * 100) / 100;
+        snapshot[key] = Math.round(interpolatedValue * 100) / 100;
       } else {
-        snapshot[key] = Math.round(interpolated);
+        snapshot[key] = Math.round(interpolatedValue);
       }
     }
 
@@ -99,7 +99,7 @@ const ASSET_CATEGORIES = ["Phone", "Console", "TV", "Tablet", "Wearable", "Lapto
 const MERCHANTS = ["Sony PlayStation Flex", "Samsung Direct", "Raylo Direct", "Apple via Raylo"];
 const SME_COVENANTS = new Set(["O", "P", "Q", "R", "S"]);
 
-function seededRandom(seed: number): () => number {
+export function seededRandom(seed: number): () => number {
   let s = seed;
   return () => {
     s = (s * 16807 + 0) % 2147483647;

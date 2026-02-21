@@ -6,6 +6,7 @@ import { computeKPIs, getKPIValue } from "@/lib/compute";
 import { formatCurrency, formatDisplayDate } from "@/lib/formatters";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { ModalPortal } from "./ModalPortal";
 
 interface KPIAllReportModalProps {
   snapshots: CovenantSnapshot[];
@@ -52,6 +53,7 @@ export default function KPIAllReportModal({
   };
 
   return (
+    <ModalPortal>
     <div
       className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
       onClick={(e) => {
@@ -130,5 +132,6 @@ export default function KPIAllReportModal({
         </div>
       </div>
     </div>
+    </ModalPortal>
   );
 }

@@ -8,6 +8,7 @@ import BridgeDrilldownModal from "@/components/BridgeDrilldownModal";
 import AgreementTimeline from "@/components/AgreementTimeline";
 import ComingSoon from "@/components/ComingSoon";
 import ErrorBanner from "@/components/ErrorBanner";
+import { Spinner } from "@/components/Spinner";
 import { useEntity } from "@/contexts/EntityContext";
 import { formatDisplayDate } from "@/lib/formatters";
 
@@ -73,6 +74,7 @@ export default function BridgePage() {
     setBridgeData(null);
     setBridgeError(null);
     const params = new URLSearchParams({ date1, date2 });
+    const timeoutId = setTimeout(() => controller.abort(), 30_000);
     fetch(`/api/bridge?${params.toString()}`, {
       signal: controller.signal,
     })
@@ -88,6 +90,9 @@ export default function BridgePage() {
         if (err.name === "AbortError") return;
         setBridgeError(err.message || "Failed to run bridge query");
         setIsLoading(false);
+      })
+      .finally(() => {
+        clearTimeout(timeoutId);
       });
   };
 
@@ -111,10 +116,11 @@ export default function BridgePage() {
       <div className="bg-slate-900 rounded-lg border border-slate-700 shadow-sm p-4">
         <div className="flex flex-wrap items-end gap-4">
           <div>
-            <label className="block text-sm font-medium text-slate-300 mb-1">
+            <label htmlFor="bridge-from-date" className="block text-sm font-medium text-slate-300 mb-1">
               From Date
             </label>
             <select
+              id="bridge-from-date"
               value={date1}
               onChange={(e) => setDate1(e.target.value)}
               className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500 focus:border-slate-500"
@@ -128,10 +134,11 @@ export default function BridgePage() {
             </select>
           </div>
           <div>
-            <label className="block text-sm font-medium text-slate-300 mb-1">
+            <label htmlFor="bridge-to-date" className="block text-sm font-medium text-slate-300 mb-1">
               To Date
             </label>
             <select
+              id="bridge-to-date"
               value={date2}
               onChange={(e) => setDate2(e.target.value)}
               className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500 focus:border-slate-500"
@@ -166,7 +173,7 @@ export default function BridgePage() {
       {isLoading && (
         <div className="flex items-center justify-center py-16">
           <div className="text-center">
-            <div className="animate-spin h-8 w-8 border-4 border-slate-700 border-t-blue-400 rounded-full mx-auto mb-3" role="status" aria-label="Loading" />
+            <Spinner className="h-8 w-8 mx-auto mb-3" />
             <p className="text-sm text-slate-400">
               Running bridge query...
             </p>

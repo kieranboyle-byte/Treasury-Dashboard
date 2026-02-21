@@ -47,13 +47,14 @@ describe("covenants", () => {
     });
 
     it("returns OK when well below threshold", () => {
-      expect(getCovenantStatus(30, 35)).toBe("OK");
+      // TIGHT margin = max(1, threshold * 0.15) = 5.25 for threshold 35
       expect(getCovenantStatus(0, 35)).toBe("OK");
-      expect(getCovenantStatus(31.99, 35)).toBe("OK");
+      expect(getCovenantStatus(29, 35)).toBe("OK");
+      expect(getCovenantStatus(29.74, 35)).toBe("OK");
     });
 
     it("returns TIGHT when exactly at threshold (headroom = 0)", () => {
-      // At exact threshold, headroom=0 < 3, so TIGHT not BREACH
+      // At exact threshold, headroom=0 < tightMargin, so TIGHT not BREACH
       expect(getCovenantStatus(35, 35)).toBe("TIGHT");
     });
   });

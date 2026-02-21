@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runForecastModel } from "@/lib/data-provider";
 import { getCached, setCache, invalidateCache, CACHE_HEADERS } from "@/lib/cache";
+import { withRetry } from "@/lib/retry";
 import { ForecastRunResponse, ReforecastVarianceRow } from "@/types";
 
 // Short TTL ensures new Quilam actuals are picked up promptly.
@@ -53,7 +54,7 @@ export async function GET(request: NextRequest) {
       const previous = getCached<ForecastRunResponse>(cacheKey);
       invalidateCache(cacheKey);
 
-      const data = await runForecastModel(clampedHorizon);
+      const data = await withRetry(() => runForecastModel(clampedHorizon));
 
       // Attach the previous forecast P50 line so the UI can show old vs new
       if (previous) {
@@ -76,7 +77,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(cached, { headers: CACHE_HEADERS });
     }
 
-    const data = await runForecastModel(clampedHorizon);
+    const data = await withRetry(() => runForecastModel(clampedHorizon));
     setCache(cacheKey, data, TTL_MS);
     return NextResponse.json(data, { headers: CACHE_HEADERS });
   } catch (error) {

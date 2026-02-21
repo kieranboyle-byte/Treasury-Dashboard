@@ -6,6 +6,7 @@ import { COVENANTS, getCovenantStatus } from "@/lib/covenants";
 import CovenantChart from "@/components/CovenantChart";
 import ComingSoon from "@/components/ComingSoon";
 import ErrorBanner from "@/components/ErrorBanner";
+import { Spinner } from "@/components/Spinner";
 import { useEntity } from "@/contexts/EntityContext";
 import { useFetch } from "@/hooks/useFetch";
 
@@ -22,7 +23,7 @@ export default function TrendsPage() {
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <div className="animate-spin h-8 w-8 border-4 border-slate-700 border-t-blue-400 rounded-full" role="status" aria-label="Loading" />
+        <Spinner />
       </div>
     );
   }

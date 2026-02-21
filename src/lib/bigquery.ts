@@ -422,7 +422,7 @@ export async function queryKPIListing(kpiKey: string, date: string): Promise<KPI
     FROM ${PPR_TABLE}
     WHERE _snapshot_date = @date AND ${filter}
     ORDER BY fundable_receivables_balance DESC
-    LIMIT 500000
+    LIMIT 5000
   `;
 
   const rows = await runQuery<Record<string, unknown>>(sql, { date });
@@ -1230,7 +1230,7 @@ export async function queryQuilamBBLHistory(): Promise<{ date: string; bbl: numb
  * Uses the same bridge classification logic (advance_rate for eligibility,
  * settled_date for cancellations) so values reconcile with the BB Bridge.
  */
-export async function queryQuilamDecomposition(): Promise<ForecastTrainingDataResponse> {
+export async function queryQuilamDecomposition(days: number = 500): Promise<ForecastTrainingDataResponse> {
   const sql = `
     WITH
       ppr AS (
@@ -1256,6 +1256,7 @@ export async function queryQuilamDecomposition(): Promise<ForecastTrainingDataRe
           COALESCE(borrowing_base_limit_retained_receivables, 0)
             + COALESCE(borrowing_base_limit_assetco_receivables, 0) AS bbl_value
         FROM ${PPR_TABLE}
+        WHERE _snapshot_date >= DATE_SUB(CURRENT_DATE(), INTERVAL @days DAY)
       ),
       day_pairs AS (
         SELECT DISTINCT _snapshot_date FROM ppr ORDER BY _snapshot_date
@@ -1522,6 +1523,7 @@ export async function queryQuilamDecomposition(): Promise<ForecastTrainingDataRe
   const bq = getBQClient();
   const [rows] = await bq.query({
     query: sql,
+    params: { days },
     location: LOCATION,
     maximumBytesBilled: "10000000000",
   });

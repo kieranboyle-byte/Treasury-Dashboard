@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { SearchGroupRow, SearchResponse } from "@/types";
 import ComingSoon from "@/components/ComingSoon";
 import ErrorBanner from "@/components/ErrorBanner";
+import { Spinner } from "@/components/Spinner";
 import { useEntity } from "@/contexts/EntityContext";
 import { formatDisplayDate, formatCurrencyCompact, formatCurrency, formatCount } from "@/lib/formatters";
 
@@ -333,7 +334,7 @@ export default function SearchPage() {
           {/* Loading indicator inline with controls */}
           {isLoading && (
             <div className="flex items-center gap-2 pb-0.5">
-              <div className="animate-spin h-4 w-4 border-2 border-slate-600 border-t-blue-400 rounded-full" role="status" aria-label="Loading" />
+              <Spinner className="h-4 w-4" />
               <span className="text-xs text-slate-400">Loading...</span>
             </div>
           )}
@@ -342,17 +343,18 @@ export default function SearchPage() {
         {/* Row 2: Filters */}
         <div className="flex flex-wrap items-end gap-4">
           {mode === "movements" && (
-            <FilterSelect label="Movement" value={movement} onChange={setMovement} options={MOVEMENT_OPTIONS} />
+            <FilterSelect id="filter-movement" label="Movement" value={movement} onChange={setMovement} options={MOVEMENT_OPTIONS} />
           )}
-          <FilterSelect label="Asset" value={assetCategory} onChange={setAssetCategory}
+          <FilterSelect id="filter-asset" label="Asset" value={assetCategory} onChange={setAssetCategory}
             options={[{ value: "all", label: "All Assets" }, ...assetCategories.map((c) => ({ value: c, label: c }))]}
           />
-          <FilterSelect label="Term" value={loanTerm} onChange={setLoanTerm} options={TERM_OPTIONS} />
-          <FilterSelect label="Business" value={forBusiness} onChange={setForBusiness} options={BUSINESS_OPTIONS} />
-          <FilterSelect label="Fundable" value={fundable} onChange={setFundable} options={FUNDABLE_OPTIONS} />
+          <FilterSelect id="filter-term" label="Term" value={loanTerm} onChange={setLoanTerm} options={TERM_OPTIONS} />
+          <FilterSelect id="filter-business" label="Business" value={forBusiness} onChange={setForBusiness} options={BUSINESS_OPTIONS} />
+          <FilterSelect id="filter-fundable" label="Fundable" value={fundable} onChange={setFundable} options={FUNDABLE_OPTIONS} />
           <div>
-            <label className="block text-sm font-medium text-slate-300 mb-1">Merchant</label>
+            <label htmlFor="search-query" className="block text-sm font-medium text-slate-300 mb-1">Merchant</label>
             <input
+              id="search-query"
               type="text"
               value={merchant}
               onChange={(e) => setMerchant(e.target.value)}
@@ -360,7 +362,7 @@ export default function SearchPage() {
               className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500 focus:border-slate-500 w-40"
             />
           </div>
-          <FilterSelect label="Group By" value={groupBy} onChange={setGroupBy} options={GROUP_BY_OPTIONS} />
+          <FilterSelect id="filter-group-by" label="Group By" value={groupBy} onChange={setGroupBy} options={GROUP_BY_OPTIONS} />
         </div>
       </div>
 
@@ -487,7 +489,8 @@ export default function SearchPage() {
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
 
-function FilterSelect({ label, value, onChange, options }: {
+function FilterSelect({ id, label, value, onChange, options }: {
+  id: string;
   label: string;
   value: string;
   onChange: (v: string) => void;
@@ -495,8 +498,9 @@ function FilterSelect({ label, value, onChange, options }: {
 }) {
   return (
     <div>
-      <label className="block text-sm font-medium text-slate-300 mb-1">{label}</label>
+      <label htmlFor={id} className="block text-sm font-medium text-slate-300 mb-1">{label}</label>
       <select
+        id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500 focus:border-slate-500"
@@ -565,6 +569,10 @@ function SortHeader({ field, label, sortField, sortDir, onSort, align }: {
         align === "right" ? "text-right" : ""
       }`}
       onClick={() => onSort(field)}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSort(field); } }}
+      tabIndex={0}
+      role="columnheader"
+      aria-sort={isActive ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
     >
       {label}
       {isActive && (
