@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCovenantData } from "@/lib/data-provider";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
+import { withRetry, formatApiError } from "@/lib/retry";
 import { CovenantSnapshot } from "@/types";
 
 export async function GET(request: NextRequest) {
@@ -15,11 +16,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(cached, { headers: CACHE_HEADERS });
     }
 
-    const data = await getCovenantData(clampedDays);
+    const data = await withRetry(() => getCovenantData(clampedDays));
     setCache(cacheKey, data);
     return NextResponse.json(data, { headers: CACHE_HEADERS });
   } catch (error) {
-    console.error("Failed to fetch covenant data:", error);
+    console.error(formatApiError("Failed to fetch covenant data", { days: clampedDays }, error));
     return NextResponse.json(
       { error: "Failed to fetch covenant data" },
       { status: 500 }

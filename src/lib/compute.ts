@@ -1,6 +1,11 @@
 import { CovenantSnapshot, KPICardData, CovenantRow } from "@/types";
 import { COVENANTS, getCovenantStatus } from "./covenants";
 
+/** Safely extract a numeric value from a snapshot field, returning 0 for non-numeric values */
+function safeNum(val: unknown): number {
+  return typeof val === "number" && Number.isFinite(val) ? val : 0;
+}
+
 export function getKPIValue(snapshot: CovenantSnapshot, kpiKey: string): number {
   switch (kpiKey) {
     case "bb_limit_total":
@@ -8,7 +13,7 @@ export function getKPIValue(snapshot: CovenantSnapshot, kpiKey: string): number 
     case "total_ineligible":
       return snapshot.retained_total_ineligible + snapshot.assetco_total_ineligible;
     default:
-      return snapshot[kpiKey as keyof CovenantSnapshot] as number;
+      return safeNum(snapshot[kpiKey as keyof CovenantSnapshot]);
   }
 }
 
@@ -30,18 +35,28 @@ export function computeCovenantRows(
   data: CovenantSnapshot[],
   selectedDate: string
 ): CovenantRow[] {
+  if (data.length === 0) return [];
   const currentSnapshot =
     data.find((d) => d._snapshot_date === selectedDate) ?? data[0];
   const chronological = [...data].reverse();
 
   return COVENANTS.map((cov) => {
-    const actual = currentSnapshot[cov.key as keyof CovenantSnapshot] as number;
+    const actual = safeNum(currentSnapshot[cov.key as keyof CovenantSnapshot]);
     const headroom = cov.threshold - actual;
     const status = getCovenantStatus(actual, cov.threshold);
     const sparklineData = chronological.map((d) => ({
       date: d._snapshot_date,
-      value: d[cov.key as keyof CovenantSnapshot] as number,
+      value: safeNum(d[cov.key as keyof CovenantSnapshot]),
     }));
+
+    // £ excess = (actual% - threshold%) / 100 × denominator base (e.g. total_fundable_opb)
+    let excessGbp: number | null = null;
+    if (status === "BREACH" && cov.denominator) {
+      const base = safeNum(currentSnapshot[cov.denominator as keyof CovenantSnapshot]);
+      if (base > 0) {
+        excessGbp = (actual - cov.threshold) / 100 * base;
+      }
+    }
 
     return {
       code: cov.code,
@@ -51,6 +66,7 @@ export function computeCovenantRows(
       headroom,
       status,
       sparklineData,
+      excessGbp,
     };
   });
 }

@@ -25,7 +25,7 @@ function RiskKPI({ label, value, sub, color = "text-slate-100" }: { label: strin
   );
 }
 
-function RiskSummary({ startBBL, var30, var90, forecast }: {
+function RiskSummary({ startBBL, var30, var90: _var90, forecast }: {
   startBBL: number;
   var30: VaRResult | null;
   var90: VaRResult | null;

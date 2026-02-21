@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDataQualityData } from "@/lib/data-provider";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
+import { withRetry, formatApiError } from "@/lib/retry";
 import { DataQualityRow } from "@/types";
 
 export async function GET(request: NextRequest) {
@@ -18,11 +19,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(cached, { headers: CACHE_HEADERS });
     }
 
-    const data = await getDataQualityData(clampedDays);
+    const data = await withRetry(() => getDataQualityData(clampedDays));
     setCache(cacheKey, data);
     return NextResponse.json(data, { headers: CACHE_HEADERS });
   } catch (error) {
-    console.error("Failed to fetch data quality:", error);
+    console.error(formatApiError("Failed to fetch data quality", { days: clampedDays }, error));
     return NextResponse.json(
       { error: "Failed to fetch data quality data" },
       { status: 500 }

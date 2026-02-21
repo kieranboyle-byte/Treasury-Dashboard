@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getKPIListingData } from "@/lib/data-provider";
 import { convertToCSV } from "@/lib/csv";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
+import { withRetry, formatApiError } from "@/lib/retry";
 import { KPIListingResponse } from "@/types";
 
 const VALID_KPI_KEYS = [
@@ -45,7 +46,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const cached = getCached<KPIListingResponse>(cacheKey);
-    const data = cached ?? await getKPIListingData(kpi, date);
+    const data = cached ?? await withRetry(() => getKPIListingData(kpi, date));
     if (!cached) setCache(cacheKey, data, 30 * 60 * 1000); // 30 min TTL
 
     if (format === "csv") {
@@ -62,7 +63,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(data, { headers: CACHE_HEADERS });
   } catch (error) {
-    console.error("Failed to fetch KPI listing:", error);
+    console.error(formatApiError("Failed to fetch KPI listing", { kpi, date }, error));
     return NextResponse.json(
       { error: "Failed to fetch KPI listing" },
       { status: 500 }

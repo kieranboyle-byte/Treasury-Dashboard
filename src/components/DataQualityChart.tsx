@@ -106,7 +106,7 @@ export default function DataQualityChart({
   }));
 
   const values = data.map((d) => d.value);
-  const yMax = Math.max(...values, 1);
+  const yMax = values.reduce((a, b) => Math.max(a, b), 1);
   const testName = formatColumnName(columnName);
 
   return (

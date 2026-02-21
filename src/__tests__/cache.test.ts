@@ -38,8 +38,7 @@ describe("cache", () => {
   });
 
   it("CACHE_HEADERS has correct Cache-Control value", () => {
-    expect(CACHE_HEADERS["Cache-Control"]).toContain("s-maxage=3600");
-    expect(CACHE_HEADERS["Cache-Control"]).toContain("stale-while-revalidate");
+    expect(CACHE_HEADERS["Cache-Control"]).toBe("private, no-store");
   });
 
   describe("invalidateCache", () => {

@@ -24,10 +24,17 @@ interface WaterfallEntry {
   rawValue: number;
 }
 
+/**
+ * Compute the visual baseline for the waterfall Y-axis.
+ * We shift the axis down by 4M below the average of Opening/Closing
+ * so bars appear to "float" above a sensible floor rather than starting at £0.
+ */
+const VISUAL_OFFSET = 4_000_000;
+
 function computeBaseline(rows: BridgeRow[]): number {
   const opening = rows.find((r) => r.sort === 1)?.total_bbl ?? 0;
   const closing = rows.find((r) => r.sort === 15)?.total_bbl ?? 0;
-  return (opening + closing) / 2 - 4_000_000;
+  return (opening + closing) / 2 - VISUAL_OFFSET;
 }
 
 function buildWaterfallData(rows: BridgeRow[]): { entries: WaterfallEntry[]; baseline: number } {

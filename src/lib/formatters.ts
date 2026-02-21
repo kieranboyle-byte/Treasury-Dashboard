@@ -14,23 +14,28 @@ const gbpDecimalFormatter = new Intl.NumberFormat("en-GB", {
 const countFormatter = new Intl.NumberFormat("en-GB");
 
 export function formatCurrency(value: number): string {
+  if (!Number.isFinite(value)) return "—";
   return gbpFormatter.format(value);
 }
 
 export function formatCurrencyDecimal(value: number): string {
+  if (!Number.isFinite(value)) return "—";
   return gbpDecimalFormatter.format(value);
 }
 
 export function formatPercent(value: number): string {
+  if (!Number.isFinite(value)) return "—";
   return `${value.toFixed(2)}%`;
 }
 
 export function formatHeadroom(headroom: number): string {
+  if (!Number.isFinite(headroom)) return "—";
   const sign = headroom >= 0 ? "+" : "";
   return `${sign}${headroom.toFixed(2)}pp`;
 }
 
 export function formatCount(value: number): string {
+  if (!Number.isFinite(value)) return "—";
   return countFormatter.format(value);
 }
 
@@ -43,22 +48,22 @@ export function formatDisplayDate(dateStr: string): string {
   });
 }
 
-/** Compact currency: £81.3M / £226k / £0.8k */
+/** Compact currency: £81.3M / £226k / £500 */
 export function formatCurrencyCompact(value: number): string {
+  if (!Number.isFinite(value)) return "—";
   const abs = Math.abs(value);
   if (abs >= 1e6) return `£${(value / 1e6).toFixed(1)}M`;
   if (abs >= 1e3) return `£${(value / 1e3).toFixed(0)}k`;
-  if (abs >= 1) return `£${(value / 1e3).toFixed(1)}k`;
-  return `£${value.toFixed(0)}`;
+  return `£${Math.round(value).toLocaleString()}`;
 }
 
-/** Y-axis formatter for charts: £81M / £226k / £0.8k */
+/** Y-axis formatter for charts: £81M / £226k / £500 */
 export function formatCurrencyAxis(value: number): string {
+  if (!Number.isFinite(value)) return "—";
   const abs = Math.abs(value);
   if (abs >= 1e6) return `£${(value / 1e6).toFixed(0)}M`;
   if (abs >= 1e3) return `£${(value / 1e3).toFixed(0)}k`;
-  if (abs >= 1) return `£${(value / 1e3).toFixed(1)}k`;
-  return `£${value}`;
+  return `£${Math.round(value)}`;
 }
 
 /** Short date tick for charts: "3 Feb" */

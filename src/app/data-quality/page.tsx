@@ -187,7 +187,7 @@ export default function DataQualityPage() {
       {/* ── Dashboard Tab: 15 key test charts ── */}
       {activeTab === "dashboard" && (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div key={dateRange} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {sortedDashboardColumns.map((col) => {
               const chartData = chronological.map((d) => ({
                 date: d._snapshot_date,

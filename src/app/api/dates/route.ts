@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAvailableDates } from "@/lib/data-provider";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
+import { withRetry, formatApiError } from "@/lib/retry";
 
 export async function GET() {
   const cacheKey = "dates";
@@ -11,11 +12,11 @@ export async function GET() {
       return NextResponse.json({ dates: cached }, { headers: CACHE_HEADERS });
     }
 
-    const dates = await getAvailableDates();
+    const dates = await withRetry(() => getAvailableDates());
     setCache(cacheKey, dates);
     return NextResponse.json({ dates }, { headers: CACHE_HEADERS });
   } catch (error) {
-    console.error("Failed to fetch dates:", error);
+    console.error(formatApiError("Failed to fetch dates", {}, error));
     return NextResponse.json(
       { error: "Failed to fetch dates" },
       { status: 500 }

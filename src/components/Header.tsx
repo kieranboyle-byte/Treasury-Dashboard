@@ -14,7 +14,7 @@ export default function Header() {
     <header className="bg-slate-900 text-white">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center h-14">
-          <nav aria-label="Entity selector" className="flex items-center gap-1 bg-slate-800 rounded-md p-0.5" role="tablist">
+          <nav aria-label="Entity selector" aria-orientation="horizontal" className="flex items-center gap-1 bg-slate-800 rounded-md p-0.5" role="tablist">
             {ENTITIES.map((e) => (
               <button
                 key={e.key}

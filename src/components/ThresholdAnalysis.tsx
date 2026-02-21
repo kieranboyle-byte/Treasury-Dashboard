@@ -66,13 +66,14 @@ export default function ThresholdAnalysis({
       <div className="grid grid-cols-3 gap-4">
         {probabilities.map((bp, i) => {
           const colorClass = probColorClass(bp.probability);
+          const label = i < HORIZON_LABELS.length ? HORIZON_LABELS[i] : `${bp.horizon}-day`;
           return (
             <div
               key={bp.horizon}
               className={`rounded-lg border p-4 ${colorClass}`}
             >
               <p className="text-xs font-semibold uppercase tracking-wider opacity-80">
-                {HORIZON_LABELS[i]}
+                {label}
               </p>
               <p className="text-2xl font-bold mt-1 tabular-nums">
                 {(bp.probability * 100).toFixed(1)}%

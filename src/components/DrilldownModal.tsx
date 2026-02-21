@@ -51,7 +51,8 @@ export default function DrilldownModal({
     const controller = new AbortController();
     setIsLoading(true);
     setFetchError(null);
-    fetch(`/api/drilldown?covenant=${covenant}&date=${date}`, {
+    const fetchParams = new URLSearchParams({ covenant, date });
+    fetch(`/api/drilldown?${fetchParams.toString()}`, {
       signal: controller.signal,
     })
       .then((r) => {
@@ -99,7 +100,11 @@ export default function DrilldownModal({
                 ? aVal.localeCompare(bVal)
                 : bVal.localeCompare(aVal);
             }
-            const diff = (aVal as number) - (bVal as number);
+            const aNum = Number(aVal);
+            const bNum = Number(bVal);
+            if (isNaN(aNum)) return 1;
+            if (isNaN(bNum)) return -1;
+            const diff = aNum - bNum;
             return sortDir === "asc" ? diff : -diff;
           })
         : [],
@@ -110,7 +115,8 @@ export default function DrilldownModal({
   const pagedRows = sortedRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   const handleExportCSV = () => {
-    window.location.href = `/api/drilldown?covenant=${covenant}&date=${date}&format=csv`;
+    const params = new URLSearchParams({ covenant, date, format: "csv" });
+    window.location.href = `/api/drilldown?${params.toString()}`;
   };
 
   function formatCell(row: DrilldownRow, key: SortField): string {
@@ -232,7 +238,7 @@ export default function DrilldownModal({
                     Previous
                   </button>
                   <span className="text-sm text-slate-100">
-                    Page {page + 1} of {totalPages}
+                    Page {page + 1} of {totalPages} ({sortedRows.length} records)
                   </span>
                   <button
                     onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAgreementTimeline } from "@/lib/data-provider";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
+import { withRetry, formatApiError } from "@/lib/retry";
 import { AgreementTimelineResponse } from "@/types";
 
 export async function GET(request: NextRequest) {
@@ -55,6 +56,15 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  // Max date span: 1 year to prevent excessive BigQuery scans
+  const spanMs = parsedDate2.getTime() - parsedDate1.getTime();
+  if (spanMs > 365 * 24 * 60 * 60 * 1000) {
+    return NextResponse.json(
+      { error: "Date range cannot exceed 1 year" },
+      { status: 400 }
+    );
+  }
+
   const cacheKey = `tl:${trimmedAgreement}:${date1}:${date2}`;
 
   try {
@@ -63,11 +73,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(cached, { headers: CACHE_HEADERS });
     }
 
-    const data = await getAgreementTimeline(trimmedAgreement, date1, date2);
+    const data = await withRetry(() => getAgreementTimeline(trimmedAgreement, date1, date2));
     setCache(cacheKey, data, 30 * 60 * 1000); // 30 min TTL
     return NextResponse.json(data, { headers: CACHE_HEADERS });
   } catch (error) {
-    console.error("Failed to fetch agreement timeline:", error);
+    console.error(formatApiError("Failed to fetch agreement timeline", { agreement: trimmedAgreement, date1, date2 }, error));
     return NextResponse.json(
       { error: "Failed to fetch agreement timeline" },
       { status: 500 }

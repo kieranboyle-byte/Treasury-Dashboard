@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, ReactNode } from "react";
+import { createContext, useContext, useState, useMemo, useCallback, ReactNode } from "react";
 
 type Entity = "quilam" | "honeybear";
 
@@ -15,9 +15,14 @@ const EntityContext = createContext<EntityContextType | undefined>(undefined);
 export function EntityProvider({ children }: { children: ReactNode }) {
   const [entity, setEntity] = useState<Entity>("quilam");
   const entityLabel = entity === "quilam" ? "Quilam" : "Honeybear";
+  const stableSetEntity = useCallback((e: Entity) => setEntity(e), []);
+  const value = useMemo(
+    () => ({ entity, setEntity: stableSetEntity, entityLabel }),
+    [entity, stableSetEntity, entityLabel]
+  );
 
   return (
-    <EntityContext.Provider value={{ entity, setEntity, entityLabel }}>
+    <EntityContext.Provider value={value}>
       {children}
     </EntityContext.Provider>
   );

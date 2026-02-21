@@ -9,7 +9,8 @@ describe("convertToCSV", () => {
     const rows = [{ a: 1, b: "hello" }];
     const csv = convertToCSV(rows);
     const lines = csv.split("\n");
-    expect(lines[0]).toBe("a,b");
+    // Headers are now always quoted for safety
+    expect(lines[0]).toBe('"a","b"');
   });
 
   it("formats string values with quotes", () => {
@@ -72,7 +73,7 @@ describe("convertToCSV", () => {
     const csv = convertToCSV(rows);
     const lines = csv.split("\n");
     expect(lines).toHaveLength(3); // header + 2 data rows
-    expect(lines[0]).toBe("id,name");
+    expect(lines[0]).toBe('"id","name"');
     expect(lines[1]).toBe('1,"Alice"');
     expect(lines[2]).toBe('2,"Bob"');
   });

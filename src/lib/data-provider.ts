@@ -1,6 +1,6 @@
-import { CovenantSnapshot, BridgeRow, DrilldownResponse, KPIListingResponse, AgreementTimelineResponse, DataQualityRow, BridgeDrilldownResponse, ForecastTrainingDataResponse, ForecastRunResponse, BacktestResult } from "@/types";
+import { CovenantSnapshot, BridgeRow, DrilldownResponse, KPIListingResponse, AgreementTimelineResponse, DataQualityRow, BridgeDrilldownResponse, ForecastTrainingDataResponse, ForecastRunResponse, BacktestResult, SearchFilters, SearchResponse } from "@/types";
 
-const isMockMode = () => process.env.MOCK_MODE !== "false";
+const isMockMode = () => process.env.MOCK_MODE === "true";
 
 export async function getCovenantData(days: number): Promise<CovenantSnapshot[]> {
   if (isMockMode()) {
@@ -101,6 +101,28 @@ export async function getDataQualityData(
   }
   const { queryDataQuality } = await import("./bigquery");
   return queryDataQuality(days) as Promise<DataQualityRow[]>;
+}
+
+// ─── Search ───────────────────────────────────────────────────────────────
+
+export async function getSearchDates(): Promise<string[]> {
+  if (isMockMode()) {
+    const { MOCK_SEARCH_DATES } = await import("./mock-search");
+    return MOCK_SEARCH_DATES;
+  }
+  const { querySearchDates } = await import("./search-queries");
+  return querySearchDates();
+}
+
+export async function getSearchData(
+  filters: SearchFilters
+): Promise<SearchResponse> {
+  if (isMockMode()) {
+    const { generateMockSearchData } = await import("./mock-search");
+    return generateMockSearchData(filters);
+  }
+  const { querySearch } = await import("./search-queries");
+  return querySearch(filters);
 }
 
 // ─── Forecast ──────────────────────────────────────────────────────────────

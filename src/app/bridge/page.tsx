@@ -26,6 +26,7 @@ export default function BridgePage() {
   const bridgeAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (entity !== "quilam") return;
     const controller = new AbortController();
     fetch("/api/dates", { signal: controller.signal })
       .then((r) => {
@@ -50,7 +51,7 @@ export default function BridgePage() {
       // Also cancel any in-flight bridge query on unmount
       bridgeAbortRef.current?.abort();
     };
-  }, []);
+  }, [entity]);
 
   if (entity !== "quilam") return <ComingSoon entity={entityLabel} />;
 
@@ -61,13 +62,18 @@ export default function BridgePage() {
 
   const handleRunBridge = () => {
     if (!date1 || !date2) return;
+    if (date1 >= date2) {
+      setBridgeError("'From' date must be before 'To' date");
+      return;
+    }
     bridgeAbortRef.current?.abort();
     const controller = new AbortController();
     bridgeAbortRef.current = controller;
     setIsLoading(true);
     setBridgeData(null);
     setBridgeError(null);
-    fetch(`/api/bridge?date1=${date1}&date2=${date2}`, {
+    const params = new URLSearchParams({ date1, date2 });
+    fetch(`/api/bridge?${params.toString()}`, {
       signal: controller.signal,
     })
       .then((r) => {

@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Header from "@/components/Header";
 import SubNav from "@/components/SubNav";
+import ErrorBoundary from "@/components/ErrorBoundary";
 import { EntityProvider } from "@/contexts/EntityContext";
 
 const geistSans = Geist({
@@ -34,7 +35,7 @@ export default function RootLayout({
           <Header />
           <SubNav />
           <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-            {children}
+            <ErrorBoundary>{children}</ErrorBoundary>
           </main>
         </EntityProvider>
       </body>

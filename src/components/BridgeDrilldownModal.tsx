@@ -65,8 +65,9 @@ export default function BridgeDrilldownModal({
     const controller = new AbortController();
     setIsLoading(true);
     setFetchError(null);
+    const fetchParams = new URLSearchParams({ date1, date2, sort: String(sort) });
     fetch(
-      `/api/bridge-drilldown?date1=${date1}&date2=${date2}&sort=${sort}`,
+      `/api/bridge-drilldown?${fetchParams.toString()}`,
       { signal: controller.signal }
     )
       .then((r) => {
@@ -112,7 +113,11 @@ export default function BridgeDrilldownModal({
             if (typeof aVal === "string" && typeof bVal === "string") {
               return sortDir === "asc" ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
             }
-            const diff = (aVal as number) - (bVal as number);
+            const aNum = Number(aVal);
+            const bNum = Number(bVal);
+            if (isNaN(aNum)) return 1;
+            if (isNaN(bNum)) return -1;
+            const diff = aNum - bNum;
             return sortDir === "asc" ? diff : -diff;
           })
         : [],
@@ -123,7 +128,8 @@ export default function BridgeDrilldownModal({
   const pagedRows = sortedRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   const handleExportCSV = () => {
-    window.location.href = `/api/bridge-drilldown?date1=${date1}&date2=${date2}&sort=${sort}&format=csv`;
+    const params = new URLSearchParams({ date1, date2, sort: String(sort), format: "csv" });
+    window.location.href = `/api/bridge-drilldown?${params.toString()}`;
   };
 
   const sortArrow = (field: SortField) =>
@@ -275,7 +281,7 @@ export default function BridgeDrilldownModal({
                     Previous
                   </button>
                   <span className="text-sm text-slate-100">
-                    Page {page + 1} of {totalPages}
+                    Page {page + 1} of {totalPages} ({sortedRows.length} records)
                   </span>
                   <button
                     onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}

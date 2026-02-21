@@ -25,9 +25,11 @@ export default function CovenantChart({
   data,
   status,
 }: CovenantChartProps) {
+  if (data.length === 0) return null;
+
   const values = data.map((d) => d.value);
-  const dataMin = Math.min(...values);
-  const dataMax = Math.max(...values);
+  const dataMin = values.reduce((a, b) => Math.min(a, b), Infinity);
+  const dataMax = values.reduce((a, b) => Math.max(a, b), -Infinity);
   const yMin = Math.floor(Math.min(dataMin, covenant.threshold) - 2);
   const yMax = Math.ceil(Math.max(dataMax, covenant.threshold) + 2);
 

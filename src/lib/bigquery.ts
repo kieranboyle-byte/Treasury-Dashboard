@@ -375,6 +375,7 @@ export async function queryDates(): Promise<string[]> {
     SELECT DISTINCT _snapshot_date
     FROM ${COV_TABLE}
     ORDER BY _snapshot_date DESC
+    LIMIT 1000
   `;
   const rows = await runQuery<Record<string, unknown>>(sql);
   return rows.map((r) => formatDate(r._snapshot_date));
@@ -421,6 +422,7 @@ export async function queryKPIListing(kpiKey: string, date: string): Promise<KPI
     FROM ${PPR_TABLE}
     WHERE _snapshot_date = @date AND ${filter}
     ORDER BY fundable_receivables_balance DESC
+    LIMIT 500000
   `;
 
   const rows = await runQuery<Record<string, unknown>>(sql, { date });
@@ -462,7 +464,7 @@ const TIMELINE_COLUMNS = `
   settled_date,
   principal_net_total_due,
   loan_term_months,
-  CAST(for_business AS STRING) AS for_business,
+  for_business,
   transunion_score,
   asset_category,
   display_name,
@@ -526,7 +528,7 @@ export async function queryAgreementTimeline(
     settled_date: r.settled_date != null ? formatDate(r.settled_date) : null,
     principal_net_total_due: toNumber(r.principal_net_total_due),
     loan_term_months: toNumber(r.loan_term_months),
-    for_business: String(r.for_business ?? "false"),
+    for_business: Boolean(r.for_business),
     transunion_score: r.transunion_score != null ? toNumber(r.transunion_score) : null,
     asset_category: String(r.asset_category ?? ""),
     display_name: String(r.display_name ?? ""),
@@ -582,6 +584,7 @@ export async function queryDataQuality(
     FROM ${DQ_TABLE}
     WHERE _snapshot_date >= DATE_SUB(CURRENT_DATE(), INTERVAL @days DAY)
     ORDER BY _snapshot_date DESC
+    LIMIT 500
   `;
 
   const rows = await runQuery<Record<string, unknown>>(sql, { days });
@@ -716,7 +719,6 @@ export async function queryBridgeDrilldown(
 import {
   DailyDecompositionRow,
   ForecastTrainingDataResponse,
-  ZERO_TERM_METRICS,
 } from "@/lib/forecast-types";
 
 const HB_TABLE = "`raylo-production.dbt_production.reports_honey_bear_data_tape_snapshot`";
@@ -1212,6 +1214,7 @@ export async function queryQuilamBBLHistory(): Promise<{ date: string; bbl: numb
     WHERE fundable_receivable_flag = 1
     GROUP BY _snapshot_date
     ORDER BY _snapshot_date
+    LIMIT 500
   `;
 
   const rows = await runQuery<Record<string, unknown>>(sql);
@@ -1513,6 +1516,7 @@ export async function queryQuilamDecomposition(): Promise<ForecastTrainingDataRe
       EXTRACT(DAYOFWEEK FROM DATE_SUB(d.snapshot_date, INTERVAL 1 DAY)) - 1 AS day_of_week
     FROM decomp d
     ORDER BY d.snapshot_date
+    LIMIT 500
   `;
 
   const bq = getBQClient();

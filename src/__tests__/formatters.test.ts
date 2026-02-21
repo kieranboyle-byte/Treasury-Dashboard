@@ -87,9 +87,9 @@ describe("formatters", () => {
       expect(formatCurrencyCompact(226_000)).toBe("£226k");
     });
 
-    it("formats small values as fractional k", () => {
-      expect(formatCurrencyCompact(800)).toBe("£0.8k");
-      expect(formatCurrencyCompact(42)).toBe("£0.0k");
+    it("formats small values as plain pounds", () => {
+      expect(formatCurrencyCompact(800)).toBe("£800");
+      expect(formatCurrencyCompact(42)).toBe("£42");
     });
 
     it("formats negative millions", () => {
@@ -106,9 +106,9 @@ describe("formatters", () => {
       expect(formatCurrencyAxis(226_000)).toBe("£226k");
     });
 
-    it("formats small values as fractional k", () => {
-      expect(formatCurrencyAxis(800)).toBe("£0.8k");
-      expect(formatCurrencyAxis(42)).toBe("£0.0k");
+    it("formats small values as plain pounds", () => {
+      expect(formatCurrencyAxis(800)).toBe("£800");
+      expect(formatCurrencyAxis(42)).toBe("£42");
     });
   });
 

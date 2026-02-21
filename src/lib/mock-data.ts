@@ -270,7 +270,7 @@ export function generateMockTimeline(
       settled_date: settledDate,
       principal_net_total_due: 599.99,
       loan_term_months: 24,
-      for_business: "false",
+      for_business: false,
       transunion_score: 652,
       asset_category: isCanonical ? "Console" : "Phone",
       display_name: isCanonical ? "Sony PlayStation 5" : "iPhone 15 Pro",

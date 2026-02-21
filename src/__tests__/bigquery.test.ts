@@ -610,7 +610,7 @@ describe("queryAgreementTimeline", () => {
     expect(row.agreement_started_date).toBe("2026-01-31");
     expect(row.settled_date).toBeNull();
     expect(row.principal_net_total_due).toBe(1500);
-    expect(row.for_business).toBe("true");
+    expect(row.for_business).toBe(true);
     expect(row.transunion_score).toBe(680);
     expect(row.bbl_total).toBe(1400);
     expect(row.fundable_receivable_flag).toBe(1);
@@ -676,7 +676,7 @@ describe("queryAgreementTimeline", () => {
     expect(row.transunion_score).toBeNull();
     expect(row.settled_date).toBeNull();
     expect(row.current_funder_name).toBe("");
-    expect(row.for_business).toBe("false");
+    expect(row.for_business).toBe(false);
   });
 
   it("passes parameters correctly (no SQL injection)", async () => {

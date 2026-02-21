@@ -291,20 +291,24 @@ export function computeDQKPIs(
   }
 
   const latest = data[0];
+  // Only count columns that actually exist in the data
+  const validColumns = testColumns.filter((col) => col in latest);
   let testsWithFailures = 0;
   let testsAtZero = 0;
 
-  for (const col of testColumns) {
+  for (const col of validColumns) {
     const val = Number(latest[col]) || 0;
     if (val > 0) testsWithFailures++;
     else testsAtZero++;
   }
+  // Columns missing from data are counted as "at zero" (no failures)
+  testsAtZero += testColumns.length - validColumns.length;
 
   let biggestMover: { column: string; delta: number } | null = null;
   if (data.length >= 2) {
     const previous = data[1];
     let maxAbsDelta = 0;
-    for (const col of testColumns) {
+    for (const col of validColumns) {
       const curr = Number(latest[col]) || 0;
       const prev = Number(previous[col]) || 0;
       const delta = curr - prev;

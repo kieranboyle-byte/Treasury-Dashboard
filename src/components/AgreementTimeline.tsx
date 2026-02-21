@@ -101,8 +101,9 @@ export default function AgreementTimeline({ availableDates }: AgreementTimelineP
     setHeaderInfo(null);
 
     try {
+      const params = new URLSearchParams({ agreement: trimmed, date1, date2 });
       const res = await fetch(
-        `/api/timeline?agreement=${encodeURIComponent(trimmed)}&date1=${date1}&date2=${date2}`,
+        `/api/timeline?${params.toString()}`,
         { signal: controller.signal }
       );
       if (!res.ok) throw new Error("Failed to fetch");
@@ -234,7 +235,9 @@ export default function AgreementTimeline({ availableDates }: AgreementTimelineP
 
           {/* Error */}
           {error && (
-            <p className="text-sm text-slate-500 text-center py-6">{error}</p>
+            <div role="alert" className="bg-red-900/30 border border-red-700 rounded-lg p-4 text-center">
+              <p className="text-red-300 text-sm font-medium">{error}</p>
+            </div>
           )}
 
           {/* Results */}
@@ -281,7 +284,7 @@ export default function AgreementTimeline({ availableDates }: AgreementTimelineP
                   <div>
                     <span className="text-slate-400">SME: </span>
                     <span className="font-medium text-slate-100">
-                      {headerInfo.for_business === "true" ? "Yes" : "No"}
+                      {headerInfo.for_business ? "Yes" : "No"}
                     </span>
                   </div>
                 </div>

@@ -21,14 +21,20 @@ export default function KPIAllReportModal({
   const focusTrapRef = useFocusTrap<HTMLDivElement>();
   useEscapeKey(onClose);
 
-  const kpiDefs = useMemo(() => computeKPIs(snapshots[0]), [snapshots]);
+  const kpiDefs = useMemo(
+    () => (snapshots.length > 0 ? computeKPIs(snapshots[0]) : []),
+    [snapshots]
+  );
   const chronological = useMemo(() => [...snapshots].reverse(), [snapshots]);
 
   const [exporting, setExporting] = useState(false);
 
+  const escapeCSV = (val: string): string =>
+    /[",\n\r]/.test(val) ? `"${val.replace(/"/g, '""')}"` : val;
+
   const handleExportCSV = () => {
     setExporting(true);
-    const headers = ["Date", ...kpiDefs.map((k) => k.label)];
+    const headers = ["Date", ...kpiDefs.map((k) => escapeCSV(k.label))];
     const rows = chronological.map((snap) => [
       snap._snapshot_date,
       ...kpiDefs.map((k) => String(getKPIValue(snap, k.kpiKey))),

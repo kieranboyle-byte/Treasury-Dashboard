@@ -8,9 +8,13 @@ interface KPIGridProps {
   onCardClick?: (card: KPICardData) => void;
 }
 
+/** KPI card layout: first row shows primary metrics, second row shows derived totals */
+const CARDS_ROW_1 = 6;
+const CARDS_ROW_2_END = 9;
+
 export default function KPIGrid({ cards, onCardClick }: KPIGridProps) {
-  const row1 = cards.slice(0, 6);
-  const row2 = cards.slice(6, 9);
+  const row1 = cards.slice(0, CARDS_ROW_1);
+  const row2 = cards.slice(CARDS_ROW_1, CARDS_ROW_2_END);
 
   return (
     <div className="space-y-4">

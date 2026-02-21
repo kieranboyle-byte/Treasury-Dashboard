@@ -6,10 +6,10 @@ import { useEntity } from "@/contexts/EntityContext";
 
 const NAV_ITEMS = [
   { label: "Dashboard", href: "/", entities: ["quilam", "honeybear"] },
-  { label: "Trends", href: "/trends", entities: ["quilam", "honeybear"] },
-  { label: "BB Bridge", href: "/bridge", entities: ["quilam"] },
+  { label: "Bridge", href: "/bridge", entities: ["quilam"] },
   { label: "Forecast", href: "/forecast", entities: ["quilam"] },
   { label: "Data Quality", href: "/data-quality", entities: ["quilam"] },
+  { label: "Search", href: "/search", entities: ["quilam"] },
 ];
 
 export default function SubNav() {
@@ -21,7 +21,7 @@ export default function SubNav() {
   );
 
   return (
-    <nav className="bg-slate-900 border-b border-slate-800">
+    <nav aria-label="Main navigation" className="bg-slate-900 border-b border-slate-800">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex space-x-1 h-10 items-center">
           {visibleItems.map((item) => {

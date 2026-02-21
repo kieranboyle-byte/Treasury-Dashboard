@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { getBridgeDrilldownData } from "@/lib/data-provider";
 import { convertToCSV } from "@/lib/csv";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
+import { withRetry, formatApiError } from "@/lib/retry";
 import { BridgeDrilldownResponse } from "@/types";
 
-const VALID_SORTS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+const VALID_SORTS = new Set([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 
 export async function GET(request: NextRequest) {
   const date1 = request.nextUrl.searchParams.get("date1");
@@ -36,8 +37,19 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  // Max 90-day span to limit query cost (matches /api/bridge validation)
+  const d1 = new Date(date1 + "T00:00:00");
+  const d2 = new Date(date2 + "T00:00:00");
+  const spanDays = (d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24);
+  if (spanDays > 90) {
+    return NextResponse.json(
+      { error: "Date range must be ≤ 90 days" },
+      { status: 400 }
+    );
+  }
+
   const sort = parseInt(sortStr, 10);
-  if (!VALID_SORTS.includes(sort)) {
+  if (!VALID_SORTS.has(sort)) {
     return NextResponse.json({ error: "Invalid sort value" }, { status: 400 });
   }
 
@@ -45,7 +57,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const cached = getCached<BridgeDrilldownResponse>(cacheKey);
-    const data = cached ?? await getBridgeDrilldownData(date1, date2, sort);
+    const data = cached ?? await withRetry(() => getBridgeDrilldownData(date1, date2, sort));
     if (!cached) setCache(cacheKey, data, 30 * 60 * 1000);
 
     if (format === "csv") {
@@ -60,7 +72,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(data, { headers: CACHE_HEADERS });
   } catch (error) {
-    console.error("Failed to fetch bridge drilldown:", error);
+    console.error(formatApiError("Failed to fetch bridge drilldown", { date1, date2, sort }, error));
     return NextResponse.json(
       { error: "Failed to fetch bridge drilldown data" },
       { status: 500 }

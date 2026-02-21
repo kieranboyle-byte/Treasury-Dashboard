@@ -23,10 +23,11 @@ export default function DashboardPage() {
   const [drilldownKPI, setDrilldownKPI] = useState<KPICardData | null>(null);
   const [showAllKPIs, setShowAllKPIs] = useState(false);
 
-  // Derive initial selected date from data — no effect needed
+  // Derive selected date from data — falls back to latest date if selection is stale
   const defaultDate = data && data.length > 0 ? data[0]._snapshot_date : "";
   const [selectedDate, setSelectedDate] = useState<string>("");
-  const effectiveDate = selectedDate || defaultDate;
+  const dateStillValid = data?.some((d) => d._snapshot_date === selectedDate) ?? false;
+  const effectiveDate = (selectedDate && dateStillValid) ? selectedDate : defaultDate;
 
   const currentSnapshot = useMemo(
     () => data?.find((d) => d._snapshot_date === effectiveDate) ?? data?.[0] ?? null,

@@ -10,7 +10,7 @@ function makeRow(overrides: Partial<AgreementSnapshotRow> = {}): AgreementSnapsh
     settled_date: null,
     principal_net_total_due: 600,
     loan_term_months: 24,
-    for_business: "false",
+    for_business: false,
     transunion_score: 650,
     asset_category: "Phone",
     display_name: "iPhone 15",

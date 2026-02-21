@@ -48,11 +48,12 @@ export default function TrendsPage() {
       <h1 className="text-2xl font-bold text-white">Covenant Trends</h1>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {COVENANTS.map((cov) => {
-          const chartData = chronological.map((d) => ({
-            date: d._snapshot_date,
-            value: d[cov.key as keyof CovenantSnapshot] as number,
-          }));
-          const currentValue = latest[cov.key as keyof CovenantSnapshot] as number;
+          const chartData = chronological.map((d) => {
+            const raw = d[cov.key as keyof CovenantSnapshot];
+            return { date: d._snapshot_date, value: typeof raw === "number" ? raw : 0 };
+          });
+          const rawCurrent = latest[cov.key as keyof CovenantSnapshot];
+          const currentValue = typeof rawCurrent === "number" ? rawCurrent : 0;
           const status = getCovenantStatus(currentValue, cov.threshold);
 
           return (

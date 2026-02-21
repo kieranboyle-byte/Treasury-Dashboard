@@ -33,7 +33,8 @@ export default function KPIDrilldownModal({
   }, [snapshots, kpiCard.kpiKey]);
 
   const handleExportCSV = () => {
-    window.location.href = `/api/kpi-listing?kpi=${kpiCard.kpiKey}&date=${exportDate}&format=csv`;
+    const params = new URLSearchParams({ kpi: kpiCard.kpiKey, date: exportDate, format: "csv" });
+    window.location.href = `/api/kpi-listing?${params.toString()}`;
   };
 
   return (

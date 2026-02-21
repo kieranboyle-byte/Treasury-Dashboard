@@ -4,6 +4,7 @@ export interface CovenantDef {
   key: string;
   threshold: number;
   type: "Max";
+  denominator: "total_fundable_opb" | "total_discounted_rv" | "sme_fundable" | null;
 }
 
 export interface CovenantSnapshot {
@@ -46,6 +47,7 @@ export interface CovenantRow {
   headroom: number;
   status: CovenantStatus;
   sparklineData: { date: string; value: number }[];
+  excessGbp: number | null; // £ value of excess when in breach
 }
 
 export interface DrilldownRow {
@@ -120,17 +122,22 @@ export interface AgreementSnapshotRow {
   settled_date: string | null;
   principal_net_total_due: number;
   loan_term_months: number;
-  for_business: string;
+  for_business: boolean;
   transunion_score: number | null;
   asset_category: string;
   display_name: string;
   merchant_name: string;
   fpc_provider: string;
   advance_rate: number;
+  /** 0 | 1 flag — whether the agreement is fundable */
   fundable_receivable_flag: number;
+  /** 0 | 1 flag — whether the agreement is eligible */
   eligible_receivable_flag: number;
+  /** 0 | 1 flag — whether the agreement is qualifying */
   qualifying_receivable_flag: number;
+  /** 0 | 1 flag — whether the agreement has an exception */
   exception_receivable_flag: number;
+  /** 0 | 1 flag — whether the agreement is ineligible */
   ineligible_flag: number;
   fundable_receivables_balance: number;
   bbl_retained: number;
@@ -139,27 +146,27 @@ export interface AgreementSnapshotRow {
   discounted_rv: number;
   retained_receivable: number;
   assetco_receivable: number;
-  // Eligibility flags
-  is_settled_flag: number;
-  rgl_own_book_perch_flag: number;
-  not_greater_than_2_pia_flag: number;
-  not_defaulted_flag: number;
-  transunion_score_flag: number;
-  raylo_score_flag: number;
-  eligible_equipment_type_flag: number;
-  qualifying_equipment_type_flag: number;
-  mandatory_fpa_notification_flag: number;
-  non_enrolment_exclusion_flag: number;
-  max_original_term_36_flag: number;
-  origination_balance_max_flag: number;
-  not_an_employee_flag: number;
-  non_remediated_nosias_flag: number;
-  deceased_flag: number;
-  eligible_fpc_provider_flag: number;
-  eligible_ltd_company_flag: number;
-  asset_return_flag: number;
-  withdrawn_receivable_flag: number;
-  designated_ineligible_flag: number;
+  // Eligibility flags (all 0 | 1 from BigQuery INT64)
+  /** 0 | 1 flag */ is_settled_flag: number;
+  /** 0 | 1 flag */ rgl_own_book_perch_flag: number;
+  /** 0 | 1 flag */ not_greater_than_2_pia_flag: number;
+  /** 0 | 1 flag */ not_defaulted_flag: number;
+  /** 0 | 1 flag */ transunion_score_flag: number;
+  /** 0 | 1 flag */ raylo_score_flag: number;
+  /** 0 | 1 flag */ eligible_equipment_type_flag: number;
+  /** 0 | 1 flag */ qualifying_equipment_type_flag: number;
+  /** 0 | 1 flag */ mandatory_fpa_notification_flag: number;
+  /** 0 | 1 flag */ non_enrolment_exclusion_flag: number;
+  /** 0 | 1 flag */ max_original_term_36_flag: number;
+  /** 0 | 1 flag */ origination_balance_max_flag: number;
+  /** 0 | 1 flag */ not_an_employee_flag: number;
+  /** 0 | 1 flag */ non_remediated_nosias_flag: number;
+  /** 0 | 1 flag */ deceased_flag: number;
+  /** 0 | 1 flag */ eligible_fpc_provider_flag: number;
+  /** 0 | 1 flag */ eligible_ltd_company_flag: number;
+  /** 0 | 1 flag */ asset_return_flag: number;
+  /** 0 | 1 flag */ withdrawn_receivable_flag: number;
+  /** 0 | 1 flag */ designated_ineligible_flag: number;
 }
 
 export type MovementType =
@@ -239,12 +246,64 @@ export interface BridgeDrilldownResponse {
 
 // --- Data Quality ---
 
+/**
+ * Data quality row from BigQuery. Columns are dynamic — each test produces
+ * a column with an integer failure count. The index signature is intentional
+ * to accommodate the variable set of test columns returned by the query.
+ */
 export interface DataQualityRow {
   _snapshot_date: string;
   [testColumn: string]: number | string;
 }
 
 export type DQSeverity = "green" | "amber" | "red";
+
+// --- Search ---
+
+export interface SearchFilters {
+  mode: "snapshot" | "movements";
+  date1: string;
+  date2?: string;
+  movement?: string;
+  assetCategory?: string;
+  loanTerm?: string;
+  forBusiness?: string;
+  fundable?: string;
+  merchant?: string;
+  groupBy?: string;
+}
+
+export interface SearchRow {
+  agreement_number: string;
+  customer_number: string;
+  asset_category: string;
+  merchant_name: string;
+  display_name: string;
+  for_business: boolean;
+  loan_term_months: number;
+  advance_rate: number;
+  fundable_flag: number;
+  bbl_total: number;
+  principal: number;
+  transunion_score: number | null;
+  movement_category?: string;
+  bbl_change?: number;
+}
+
+export interface SearchGroupRow {
+  group: string;
+  count: number;
+  totalBbl: number;
+  avgBbl: number;
+}
+
+export interface SearchResponse {
+  mode: "snapshot" | "movements";
+  rows: SearchRow[];
+  groups: SearchGroupRow[];
+  totalCount: number;
+  totalBbl: number;
+}
 
 // --- Forecast ---
 

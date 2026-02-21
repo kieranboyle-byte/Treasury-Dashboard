@@ -17,7 +17,7 @@ const FETCH_TIMEOUT_MS = 30_000; // 30 second timeout
  */
 export function useFetch<T>(url: string | null): UseFetchResult<T> {
   const [data, setData] = useState<T | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(url != null);
   const [error, setError] = useState<string | null>(null);
   const fetchCount = useRef(0);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -33,26 +33,42 @@ export function useFetch<T>(url: string | null): UseFetchResult<T> {
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    let timedOut = false;
+    const timeoutId = setTimeout(() => { timedOut = true; controller.abort(); }, FETCH_TIMEOUT_MS);
     const id = ++fetchCount.current;
 
     setIsLoading(true);
     setError(null);
+    setData(null);
 
     fetch(url, { signal: controller.signal })
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      .then(async (r) => {
+        if (!r.ok) {
+          const body = await r.text().catch(() => "");
+          throw new Error(body || `HTTP ${r.status}`);
+        }
         return r.json();
       })
       .then((d: T) => {
         // Only apply if this is still the latest request
         if (id === fetchCount.current) {
+          // Check for API-level error responses
+          if (d && typeof d === "object" && "error" in d) {
+            throw new Error((d as Record<string, string>).error);
+          }
           setData(d);
           setIsLoading(false);
         }
       })
       .catch((err) => {
-        if (err.name === "AbortError") return; // Intentional abort or timeout
+        if (err.name === "AbortError") {
+          // Distinguish timeout abort from navigation/cleanup abort
+          if (timedOut && id === fetchCount.current) {
+            setError("Request timed out");
+            setIsLoading(false);
+          }
+          return;
+        }
         if (id === fetchCount.current) {
           setError(err.message || "Failed to load data");
           setIsLoading(false);

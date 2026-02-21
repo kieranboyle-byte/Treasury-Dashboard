@@ -43,17 +43,19 @@ export function computeVaR(
   startBBL: number,
   forecastP10: number,
   forecastP25: number,
-  forecastP50: number,
+  _forecastP50: number,
   horizonDays: number
 ): VaRResult {
   // Losses from starting BBL (positive = BBL declined)
   const p10Loss = Math.max(0, startBBL - forecastP10);
   const p25Loss = Math.max(0, startBBL - forecastP25);
-  const p50Loss = Math.max(0, startBBL - forecastP50);
+  // p50Loss intentionally omitted — p10 and p25 already capture the tail shape
 
   // Tail shape ratio: how fast does the tail thicken?
   // If p10Loss >> p25Loss, tails are fat. If similar, tails are thin.
-  const tailRatio = p25Loss > 0 ? p10Loss / p25Loss : 2.0;
+  // Clamped to [1, 4] to ensure economically sensible bounds.
+  const rawTailRatio = p25Loss > 0 ? p10Loss / p25Loss : 2.0;
+  const tailRatio = Math.max(1.0, Math.min(rawTailRatio, 4.0));
 
   // VaR(95%) = P5 loss. Extrapolate from P10 using empirical tail shape:
   // For thin tails (tailRatio ≈ 1.5): P5 ≈ P10 × 1.2
@@ -214,6 +216,8 @@ export function computeBreachProbabilities(
   p90: number,
   threshold: number
 ): number {
+  // Degenerate case: zero-variance forecast (all percentiles identical)
+  if (p10 === p90) return threshold >= p50 ? 0.95 : 0.05;
   // If threshold is above P90, almost certain breach
   if (threshold >= p90) return 0.95;
   // If threshold is below P10, very unlikely breach
