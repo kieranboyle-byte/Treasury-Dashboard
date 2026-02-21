@@ -617,13 +617,12 @@ export function predictDriver(
     : fd.meanPrediction;
   const roll28Mean = rawRoll28Mean * (1 - blendAlpha) + fd.meanPrediction * blendAlpha;
 
-  // ── linear_trend: clamp at 1.0 ──────────────────────────────────────────
-  // During training, linear_trend ranges [0, 1].  During forecast, we hold it
-  // at 1.0 (the "end of training" value) to prevent extrapolation drift.
-  // This means the model sees the forecast as a continuation of the last
-  // training day's trend position, not an extension beyond it.
+  // ── linear_trend: allow mild extrapolation, cap at 2.0 ─────────────────
+  // During training, linear_trend ranges [0, 1].  During forecast, we allow
+  // it to grow beyond 1.0 so the ridge model's learned trend coefficient
+  // can project growth forward.  Capped at 2.0 to prevent runaway drift.
   const trend = (trendIdx != null && trendMax != null && trendMax > 0)
-    ? Math.min(trendIdx / trendMax, 1.0)
+    ? Math.min(trendIdx / trendMax, 2.0)
     : 1;
 
   const features: Record<string, number> = {
@@ -1145,7 +1144,9 @@ export function runMonteCarlo(
   observedOrigByDow: Record<number, number> = {},
   observedAmortByDow: Record<number, number> = {},
   observedCancByDow: Record<number, number> = {},
-  observedDefByDow: Record<number, number> = {}
+  observedDefByDow: Record<number, number> = {},
+  monthlyGrowthRate: number = 0,
+  origToNetRatio: number = 1
 ): { percentiles: ForecastPoint[]; deterministicBBL: number[]; dailyDriverPredictions: DailyDriverPrediction[]; regimeParams: ReturnType<typeof fitRegimeModel>; jumpParams: JumpParams; choleskyL: number[][]; garch: GarchParams } {
   const blockLength = phase === 0 ? 3 : phase === 1 ? 5 : 7;
   const rand = mulberry32(42);
@@ -1322,6 +1323,18 @@ export function runMonteCarlo(
       dayNet = observedFallback;
     }
 
+    // Compounding growth: originations grow at monthlyGrowthRate, but
+    // because originations are much larger than the net (orig / net ≈
+    // origToNetRatio), the NET grows faster than originations.  We use an
+    // amplified multiplier: netGrowthMult = 1 + origToNetRatio × (origGrowth − 1).
+    // Applied only on positive-net days (origination-dominated); negative
+    // days (weekends, outflow spikes) are left unchanged.
+    const tOrigGrowth = Math.pow(1 + monthlyGrowthRate, t / 30);
+    const netGrowthMult = 1 + origToNetRatio * (tOrigGrowth - 1);
+    if (dayNet > 0) {
+      dayNet *= netGrowthMult;
+    }
+
     calibratedNet.push(dayNet);
     detBBL = Math.max(0, detBBL + dayNet);
     deterministicBBL.push(detBBL);
@@ -1338,15 +1351,18 @@ export function runMonteCarlo(
     const fMonth2 = fActivity2.getUTCMonth();
     const monthMult = monthlySeasonality[fMonth2] ?? 1.0;
 
-    // Per-term origination counts
-    const origCnt12m = Math.max(0, Math.round((countsByDow.origination_12m[fDow2] ?? 0) * monthMult));
-    const origCnt24m = Math.max(0, Math.round((countsByDow.origination_24m[fDow2] ?? 0) * monthMult));
-    const origCnt36m = Math.max(0, Math.round((countsByDow.origination_36m[fDow2] ?? 0) * monthMult));
-    const origCntMr = Math.max(0, Math.round((countsByDow.origination_monthly_rolling[fDow2] ?? 0) * monthMult));
-    const origCntMon = Math.max(0, Math.round((countsByDow.origination_monitor[fDow2] ?? 0) * monthMult));
+    // Compounding growth multiplier: (1 + g)^(t/30) where g is monthly growth rate
+    const growthMult = Math.pow(1 + monthlyGrowthRate, t / 30);
+
+    // Per-term origination counts (with seasonal + growth scaling)
+    const origCnt12m = Math.max(0, Math.round((countsByDow.origination_12m[fDow2] ?? 0) * monthMult * growthMult));
+    const origCnt24m = Math.max(0, Math.round((countsByDow.origination_24m[fDow2] ?? 0) * monthMult * growthMult));
+    const origCnt36m = Math.max(0, Math.round((countsByDow.origination_36m[fDow2] ?? 0) * monthMult * growthMult));
+    const origCntMr = Math.max(0, Math.round((countsByDow.origination_monthly_rolling[fDow2] ?? 0) * monthMult * growthMult));
+    const origCntMon = Math.max(0, Math.round((countsByDow.origination_monitor[fDow2] ?? 0) * monthMult * growthMult));
     const totalOrigCount = origCnt12m + origCnt24m + origCnt36m + origCntMr + origCntMon;
 
-    // Per-term cancellation counts
+    // Per-term cancellation counts (seasonal only — outflows grow via bookGrowth, not growth rate)
     const cancCnt12m = Math.max(0, Math.round((countsByDow.cancellation_12m[fDow2] ?? 0) * monthMult));
     const cancCnt24m = Math.max(0, Math.round((countsByDow.cancellation_24m[fDow2] ?? 0) * monthMult));
     const cancCnt36m = Math.max(0, Math.round((countsByDow.cancellation_36m[fDow2] ?? 0) * monthMult));
@@ -1354,7 +1370,7 @@ export function runMonteCarlo(
     const cancCntMon = Math.max(0, Math.round((countsByDow.cancellation_monitor[fDow2] ?? 0) * monthMult));
     const totalCancCount = cancCnt12m + cancCnt24m + cancCnt36m + cancCntMr + cancCntMon;
 
-    // Per-term default counts
+    // Per-term default counts (seasonal only — outflows grow via bookGrowth, not growth rate)
     const defCnt12m = Math.max(0, Math.round((countsByDow.default_12m[fDow2] ?? 0) * monthMult));
     const defCnt24m = Math.max(0, Math.round((countsByDow.default_24m[fDow2] ?? 0) * monthMult));
     const defCnt36m = Math.max(0, Math.round((countsByDow.default_36m[fDow2] ?? 0) * monthMult));
@@ -1362,9 +1378,9 @@ export function runMonteCarlo(
     const defCntMon = Math.max(0, Math.round((countsByDow.default_monitor[fDow2] ?? 0) * monthMult));
     const totalDefCount = defCnt12m + defCnt24m + defCnt36m + defCntMr + defCntMon;
 
-    // Component GBP totals from Quilam per-DOW averages (with seasonal multiplier
-    // and book growth). These are always positive and correctly signed.
-    const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow2] ?? 0) * monthMult * bookGrowth);
+    // Component GBP totals: originations grow with business (growthMult),
+    // outflows (amort, canc, def) grow only via bookGrowth (bigger existing book).
+    const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow2] ?? 0) * monthMult * bookGrowth * growthMult);
     const totalAmortGbp = Math.max(0, Math.abs((observedAmortByDow[fDow2] ?? 0) * monthMult * bookGrowth));
     const totalCancGbp = Math.max(0, Math.abs((observedCancByDow[fDow2] ?? 0) * monthMult * bookGrowth));
     const totalDefGbp = Math.max(0, Math.abs((observedDefByDow[fDow2] ?? 0) * monthMult * bookGrowth));
@@ -1681,7 +1697,7 @@ export function runMonteCarlo(
  */
 export function generateForecast(
   trainingData: DailyDecompositionRow[],
-  horizon: number = 90,
+  horizon: number = 150,
   numPaths: number = 10000,
   alpha: number = 0.02,
   quilamActuals?: { date: string; bbl: number }[]
@@ -1830,6 +1846,61 @@ export function generateForecast(
       } else {
         monthlySeasonality[m] = 1.0;
       }
+    }
+  }
+
+  // ── Origination growth rate (compounding monthly) ──────────────────────
+  // Split training data into older / recent halves, compute recency-weighted
+  // average daily origination GBP for each half, then derive the implied
+  // monthly growth rate.  This lets the forecast compound growth forward
+  // so that April/May can exceed Feb/March when growth outweighs seasonality.
+  let monthlyGrowthRate = 0;
+  {
+    const midpoint = Math.floor(sorted.length / 2);
+    const daySpan = sorted.length - 1;
+    let olderOrigW = 0, olderOrigTotal = 0;
+    let recentOrigW = 0, recentOrigTotal = 0;
+
+    for (let i = 1; i < sorted.length; i++) {
+      const w = Math.exp(-alpha * (sorted.length - 1 - i));
+      const orig = sorted[i].originations;
+      if (i < midpoint) {
+        olderOrigW += orig * w;
+        olderOrigTotal += w;
+      } else {
+        recentOrigW += orig * w;
+        recentOrigTotal += w;
+      }
+    }
+
+    const olderMean = olderOrigTotal > 0 ? olderOrigW / olderOrigTotal : 0;
+    const recentMean = recentOrigTotal > 0 ? recentOrigW / recentOrigTotal : 0;
+
+    if (olderMean > 0 && recentMean > 0) {
+      // Half-period in months
+      const halfMonths = (daySpan / 2) / 30;
+      if (halfMonths > 0) {
+        // Growth rate per month: (recent/older)^(1/halfMonths) - 1
+        monthlyGrowthRate = Math.pow(recentMean / olderMean, 1 / halfMonths) - 1;
+        // Clamp to [-5%, +15%] per month to prevent extreme extrapolation
+        monthlyGrowthRate = Math.max(-0.05, Math.min(0.15, monthlyGrowthRate));
+      }
+    }
+  }
+
+  // ── Origination-to-net ratio ──────────────────────────────────────────
+  // Originations (inflows) are much larger than the net BBL change
+  // (originations − amort − canc − def).  When originations grow at g%/month,
+  // the NET grows at roughly (origToNetRatio × g)% because outflows are
+  // relatively stable.  We compute this ratio from the Honeybear training data
+  // (same scale for both orig and net) so we can amplify the growth multiplier
+  // correctly when applied to the calibrated net trajectory.
+  let origToNetRatio = 1;
+  {
+    const weekdayOrigSum = [1, 2, 3, 4, 5].reduce((s, d) => s + (observedOrigByDow[d] ?? 0), 0);
+    const weekdayNetSum = [1, 2, 3, 4, 5].reduce((s, d) => s + (observedNetByDow[d] ?? 0), 0);
+    if (weekdayNetSum > 0 && weekdayOrigSum > 0) {
+      origToNetRatio = Math.min(8, weekdayOrigSum / weekdayNetSum);  // cap at 8× to prevent extreme amplification
     }
   }
 
@@ -2140,7 +2211,9 @@ export function generateForecast(
     observedOrigByDow,
     observedAmortByDow,
     observedCancByDow,
-    observedDefByDow
+    observedDefByDow,
+    monthlyGrowthRate,
+    origToNetRatio
   );
 
   // Build actuals — prefer Quilam BBL when available
