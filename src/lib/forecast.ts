@@ -20,6 +20,8 @@ import {
   TermBucket,
   ZERO_TERM_METRICS,
   BiasCorrection,
+  ComponentRatioCorrection,
+  ForecastAccuracyRow,
 } from "./forecast-types";
 
 import {
@@ -27,6 +29,7 @@ import {
   saveForecastSnapshot,
   buildForecastSnapshot,
   getCorrectionForDriverDow,
+  getComponentRatio,
 } from "./self-correction";
 
 // ─── Linear Algebra Helpers ──────────────────────────────────────────────────
@@ -1145,11 +1148,51 @@ export function runMonteCarlo(
   observedCancByDow: Record<number, number> = {},
   observedDefByDow: Record<number, number> = {},
   monthlyGrowthRate: number = 0,
-  origToNetRatio: number = 1
+  origToNetRatio: number = 1,
+  componentRatios: ComponentRatioCorrection[] = [],
+  /** Month (0-indexed) from which Quilam per-DOW averages are derived.
+   *  Used to normalize monthly seasonality — the per-DOW averages already
+   *  reflect this month's level, so we only apply RELATIVE seasonal shape. */
+  quilamDataMonth: number = -1,
+  /** Number of Quilam BBL actuals available.  When < 90, the model uses
+   *  per-DOW averages instead of ridge regression calibration, disables
+   *  bookGrowth positive feedback, and skips growth amplification. */
+  quilamDataLength: number = 0
 ): { percentiles: ForecastPoint[]; deterministicBBL: number[]; dailyDriverPredictions: DailyDriverPrediction[]; regimeParams: ReturnType<typeof fitRegimeModel>; jumpParams: JumpParams; choleskyL: number[][]; garch: GarchParams } {
   const blockLength = phase === 0 ? 3 : phase === 1 ? 5 : 7;
   const rand = mulberry32(42);
   const numDrivers = fittedDrivers.length;
+
+  // ── Seasonality normalization ──────────────────────────────────────────
+  // When using Quilam per-DOW averages (quilamDataMonth ≥ 0), the per-DOW
+  // values already reflect the Quilam data month's absolute level.
+  // Applying raw Honeybear seasonality would double-count the peak (e.g.,
+  // February's high multiplier already baked into Quilam's per-DOW averages).
+  //
+  // Normalize: express each month RELATIVE to the data month, then dampen
+  // toward 1.0 based on how much Quilam data we have.  With only 1 month
+  // of Quilam data, we mostly trust the flat projection and apply only a
+  // mild seasonal shape from Honeybear.
+  const baseMonthMult = quilamDataMonth >= 0
+    ? (monthlySeasonality[quilamDataMonth] ?? 1.0)
+    : 1.0;
+  function getSeasonalityMult(month: number): number {
+    if (quilamDataMonth < 0) {
+      // No Quilam normalization — use raw Honeybear seasonality
+      return monthlySeasonality[month] ?? 1.0;
+    }
+    // Relative seasonal shape: this month vs data month
+    const rawMult = baseMonthMult > 0.01
+      ? (monthlySeasonality[month] ?? 1.0) / baseMonthMult
+      : 1.0;
+    // Dampen toward 1.0 — with limited Quilam data, don't fully trust
+    // Honeybear's seasonal pattern (different portfolio, different customers).
+    // quilamWeight controls how much Honeybear shape we apply:
+    //   1 month of data: 35% Honeybear shape, 65% flat
+    //   3+ months: would increase but we'd recompute from Quilam directly
+    const quilamWeight = 0.35;
+    return (1 - quilamWeight) + quilamWeight * rawMult;
+  }
 
   // Named driver index lookups (robust to driver order changes)
   const origIndices = fittedDrivers
@@ -1270,8 +1313,14 @@ export function runMonteCarlo(
   for (let t = 0; t < horizon; t++) {
     const dateStr = forecastDates[t];
 
-    // Book growth factor: scale daily movements proportionally as BBL grows
-    const bookGrowth = lastBBL > 0 ? detBBL / lastBBL : 1.0;
+    // Book growth factor: scale daily movements proportionally as BBL grows.
+    // In limited-data mode (quilamDataLength < 90), disable bookGrowth: the
+    // per-DOW averages already reflect the current growth level, and the
+    // positive feedback loop (bigger book → bigger movements → even bigger
+    // book) produces exponential growth that isn't warranted without more data.
+    // The user's model shows ~linear growth, consistent with flat per-DOW
+    // averages and seasonal adjustment only.
+    const bookGrowth = (quilamDataLength >= 90 && lastBBL > 0) ? detBBL / lastBBL : 1.0;
 
     // Define a centred 7-day window around day t (clamped to horizon bounds)
     const winStart = Math.max(0, t - 3);
@@ -1286,7 +1335,7 @@ export function runMonteCarlo(
       const wActivity = new Date(Date.UTC(wy, wm - 1, wd - 1));
       const wDow = wActivity.getUTCDay();
       const wMonth = wActivity.getUTCMonth();
-      const wMonthMult = monthlySeasonality[wMonth] ?? 1.0;
+      const wMonthMult = getSeasonalityMult(wMonth);
       observedTarget += (observedNetByDow[wDow] ?? 0) * wMonthMult;
       componentTotal += rawComponentNet[w];
     }
@@ -1296,29 +1345,33 @@ export function runMonteCarlo(
     const fActivity = new Date(Date.UTC(fy, fmo - 1, fdy - 1));
     const fDow = fActivity.getUTCDay();
     const fMonth = fActivity.getUTCMonth();
-    const fMonthMult = monthlySeasonality[fMonth] ?? 1.0;
+    const fMonthMult = getSeasonalityMult(fMonth);
 
-    // Scale factor: for weekend DOWs (Saturday/Sunday), use the per-DOW
-    // observed net directly — the 7-day window averaging dilutes their
-    // distinctive pattern (e.g., Saturday is typically negative/near-zero).
-    // For weekdays, use the rolling-window calibration which blends the
-    // component model's shape with the observed level.
+    // Deterministic trajectory: use observed per-DOW net BBL change from
+    // Quilam actuals, scaled by monthly seasonality and book growth.
+    //
+    // Previous approach used ridge regression calibration (scale factor =
+    // observedTarget / componentTotal), but with limited training data (<90 days)
+    // the autoregressive lags in the component model compound forward, inflating
+    // componentTotal while observedTarget stays fixed, causing the scale factor
+    // to shrink and the trajectory to degrade over time.
+    //
+    // The per-DOW averages from Quilam BBL actuals are more reliable and
+    // produce growth consistent with historical data.  The ridge regression
+    // still drives the stochastic fan chart via MC path noise.
     let dayNet: number;
-    const isWeekendDow = fDow === 0 || fDow === 6;
     const observedFallback = (observedNetByDow[fDow] ?? 0) * fMonthMult * bookGrowth;
-    if (isWeekendDow) {
-      dayNet = observedFallback;
-    } else if (Math.abs(componentTotal) > 1e-3) {
+    if (quilamDataLength >= 90 && Math.abs(componentTotal) > 1e-3) {
+      // With sufficient Quilam data, use ridge regression calibration
       const scale = observedTarget / componentTotal;
-      // Guard: if Pass 1 driver predictions exploded (autoregressive lag
-      // compounding), the scale factor will be near-zero or extreme.
-      // Fall back to the observed per-DOW net in that case.
       if (!Number.isFinite(scale) || Math.abs(scale) < 1e-4 || Math.abs(scale) > 100) {
         dayNet = observedFallback;
       } else {
         dayNet = rawComponentNet[t] * scale * bookGrowth;
       }
     } else {
+      // Limited Quilam data: per-DOW averages are more stable than ridge
+      // regression calibration (which degrades as autoregressive lags compound)
       dayNet = observedFallback;
     }
 
@@ -1330,12 +1383,20 @@ export function runMonteCarlo(
     // dayNet scales up), so we subtract that effect to avoid double-counting.
     // Applied only on positive-net days (origination-dominated); negative
     // days (weekends, outflow spikes) are left unchanged.
-    const tOrigGrowth = Math.pow(1 + monthlyGrowthRate, t / 30);
-    const rawNetGrowth = 1 + origToNetRatio * (tOrigGrowth - 1);
-    // bookGrowth already amplifies dayNet; net out its contribution
-    const netGrowthMult = bookGrowth > 0 ? rawNetGrowth / bookGrowth : rawNetGrowth;
-    if (dayNet > 0 && netGrowthMult > 1) {
-      dayNet *= netGrowthMult;
+    //
+    // When in limited-data mode (using Quilam per-DOW averages), the growth
+    // amplification is disabled: the per-DOW averages already reflect the
+    // current growth rate.  Applying Honeybear's growth rate on top would
+    // over-predict because the per-DOW averages already capture the current
+    // trajectory without assuming compounding.
+    if (quilamDataLength >= 90) {
+      const tOrigGrowth = Math.pow(1 + monthlyGrowthRate, t / 30);
+      const rawNetGrowth = 1 + origToNetRatio * (tOrigGrowth - 1);
+      // bookGrowth already amplifies dayNet; net out its contribution
+      const netGrowthMult = bookGrowth > 0 ? rawNetGrowth / bookGrowth : rawNetGrowth;
+      if (dayNet > 0 && netGrowthMult > 1) {
+        dayNet *= netGrowthMult;
+      }
     }
 
     calibratedNet.push(dayNet);
@@ -1381,10 +1442,17 @@ export function runMonteCarlo(
 
     // Component GBP totals: originations grow with business (growthMult),
     // outflows (amort, canc, def) grow only via bookGrowth (bigger existing book).
-    const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow] ?? 0) * fMonthMult * bookGrowth * growthMult);
-    const totalAmortGbp = Math.max(0, Math.abs((observedAmortByDow[fDow] ?? 0) * fMonthMult * bookGrowth));
-    const totalCancGbp = Math.max(0, Math.abs((observedCancByDow[fDow] ?? 0) * fMonthMult * bookGrowth));
-    const totalDefGbp = Math.max(0, Math.abs((observedDefByDow[fDow] ?? 0) * fMonthMult * bookGrowth));
+    // Self-correction: apply per-component, per-DOW ratio corrections learned
+    // from previous forecast vs actual comparisons.
+    const origRatio = getComponentRatio(componentRatios, "originations", fDow);
+    const amortRatio = getComponentRatio(componentRatios, "amortisation", fDow);
+    const cancRatio = getComponentRatio(componentRatios, "cancellations", fDow);
+    const defRatio = getComponentRatio(componentRatios, "defaults", fDow);
+
+    const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow] ?? 0) * fMonthMult * bookGrowth * growthMult * origRatio);
+    const totalAmortGbp = Math.max(0, Math.abs((observedAmortByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * amortRatio);
+    const totalCancGbp = Math.max(0, Math.abs((observedCancByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * cancRatio);
+    const totalDefGbp = Math.max(0, Math.abs((observedDefByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * defRatio);
 
     const origAov = totalOrigCount > 0 ? totalOrigGbp / totalOrigCount : 0;
 
@@ -1713,13 +1781,26 @@ export function generateForecast(
   // ── Self-correction: learn from previous forecast errors ──────────────
   // Runs EWMA bias corrections from previous forecast snapshot vs actuals.
   // Cold-start safe: returns empty corrections if no previous snapshot exists.
-  let selfCorrectionResult: { corrections: BiasCorrection[]; correctionsApplied: number; totalObservations: number };
+  let selfCorrectionResult: {
+    corrections: BiasCorrection[];
+    componentRatios: ComponentRatioCorrection[];
+    forecastAccuracy: ForecastAccuracyRow[];
+    correctionsApplied: number;
+    totalObservations: number;
+  };
   try {
     selfCorrectionResult = runSelfCorrection(sorted);
   } catch {
-    selfCorrectionResult = { corrections: [], correctionsApplied: 0, totalObservations: 0 };
+    selfCorrectionResult = {
+      corrections: [],
+      componentRatios: [],
+      forecastAccuracy: [],
+      correctionsApplied: 0,
+      totalObservations: 0,
+    };
   }
   const biasCorrections = selfCorrectionResult.corrections;
+  const componentRatios = selfCorrectionResult.componentRatios;
 
   // ── Observed net daily BBL change per day-of-week (recency-weighted) ────
   // The decomposition (orig - amort - canc - def) doesn't capture ALL BBL
@@ -2200,6 +2281,27 @@ export function generateForecast(
     }
   }
 
+  // Determine the dominant month of Quilam per-DOW data (for seasonality normalization).
+  // When Quilam overrides all 7 DOWs, the per-DOW averages already reflect this month's level.
+  let quilamDataMonth = -1;
+  if (sortedQuilam && sortedQuilam.length > 2) {
+    // Find the most common activity month in the Quilam data
+    const monthCounts: Record<number, number> = {};
+    for (let i = 1; i < sortedQuilam.length; i++) {
+      const [y_, m_, d_] = sortedQuilam[i].date.split("-").map(Number);
+      const actDate = new Date(Date.UTC(y_, m_ - 1, d_ - 1));
+      const month = actDate.getUTCMonth();
+      monthCounts[month] = (monthCounts[month] ?? 0) + 1;
+    }
+    let maxCount = 0;
+    for (const [m, c] of Object.entries(monthCounts)) {
+      if (c > maxCount) {
+        maxCount = c;
+        quilamDataMonth = Number(m);
+      }
+    }
+  }
+
   // Run Monte Carlo
   const { percentiles, dailyDriverPredictions, regimeParams, jumpParams, choleskyL, garch } = runMonteCarlo(
     fittedDrivers,
@@ -2218,7 +2320,10 @@ export function generateForecast(
     observedCancByDow,
     observedDefByDow,
     monthlyGrowthRate,
-    origToNetRatio
+    origToNetRatio,
+    componentRatios,
+    quilamDataMonth,
+    sortedQuilam ? sortedQuilam.length : 0
   );
 
   // Build actuals — prefer Quilam BBL when available
@@ -2269,6 +2374,7 @@ export function generateForecast(
   const reportedTrainingDays = sortedQuilam && sortedQuilam.length > 0
     ? sortedQuilam.length
     : sorted.length;
+  const honeybearTrainingDays = sorted.length;
 
   // Build top-N correlation pairs for diagnostics (top 10 strongest)
   const numDrivers = fittedDrivers.length;
@@ -2292,6 +2398,11 @@ export function generateForecast(
   const diagnostics: ForecastDiagnostics = {
     phase,
     trainingDays: reportedTrainingDays,
+    honeybearTrainingDays,
+    monthlySeasonality,
+    monthlyGrowthRate,
+    origToNetRatio,
+    adjustedNetByDow,
     lastRetrained: new Date().toISOString(),
     blockLength,
     paths: numPaths,
@@ -2351,6 +2462,9 @@ export function generateForecast(
     dailyDriverPredictions,
     diagnostics,
     forecastVersion,
+    forecastAccuracy: selfCorrectionResult.forecastAccuracy.length > 0
+      ? selfCorrectionResult.forecastAccuracy
+      : undefined,
     selfCorrection,
   };
 }

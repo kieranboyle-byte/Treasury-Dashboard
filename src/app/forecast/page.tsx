@@ -268,6 +268,7 @@ export default function ForecastPage() {
           trainingData={data.trainingData}
           forecast={forecast.forecast}
           dailyDriverPredictions={forecast.dailyDriverPredictions}
+          forecastAccuracy={forecast.forecastAccuracy}
         />
       </CollapsiblePanel>
 

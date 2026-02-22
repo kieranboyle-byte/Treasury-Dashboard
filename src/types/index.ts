@@ -326,4 +326,5 @@ export type {
   ReforecastVarianceRow,
   ForecastRunResponse,
   ForecastTrainingDataResponse,
+  ForecastAccuracyRow,
 } from "@/lib/forecast-types";

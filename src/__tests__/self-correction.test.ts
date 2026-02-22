@@ -3,12 +3,16 @@ import {
   updateBiasCorrections,
   getCorrectionForDriverDow,
   buildForecastSnapshot,
+  computeComponentRatios,
+  updateComponentRatios,
+  getComponentRatio,
 } from "@/lib/self-correction";
 import type {
   DailyDecompositionRow,
   DailyDriverPrediction,
   BiasCorrection,
   DriverName,
+  ComponentRatioCorrection,
 } from "@/lib/forecast-types";
 
 // Helper to build a minimal DailyDecompositionRow
@@ -189,7 +193,7 @@ describe("self-correction", () => {
   });
 
   describe("getCorrectionForDriverDow", () => {
-    it("returns 0 when fewer than 3 observations (cold-start guard)", () => {
+    it("returns 0 when fewer than 3 observations (driver-level cold-start guard)", () => {
       const corrections: BiasCorrection[] = [
         { driver: "originations_12m" as DriverName, dow: 1, ewmaError: 5_000, observationCount: 2, lastUpdated: "2026-02-18" },
       ];
@@ -224,6 +228,68 @@ describe("self-correction", () => {
       const snapshot = buildForecastSnapshot("v1", []);
       expect(snapshot.startDate).toBe("");
       expect(Object.keys(snapshot.predictions)).toHaveLength(0);
+    });
+  });
+
+  describe("computeComponentRatios", () => {
+    it("computes actual/predicted ratios for each component", () => {
+      const snapshot = buildForecastSnapshot("v1", [
+        makePrediction("2026-02-20", {
+          originations: 200_000,
+          amortisation: 150_000,
+          cancellations: 30_000,
+          defaults: 20_000,
+        }),
+      ]);
+      const actuals = [
+        makeRow("2026-02-20", {
+          originations: 100_000,
+          amortisation: -120_000,
+          cancellations: -15_000,
+          defaults: -10_000,
+        }),
+      ];
+      const ratios = computeComponentRatios(snapshot, actuals);
+      const origRatio = ratios.find((r) => r.component === "originations");
+      expect(origRatio).toBeDefined();
+      expect(origRatio!.ratio).toBeCloseTo(0.5); // 100k / 200k
+      const amortRatio = ratios.find((r) => r.component === "amortisation");
+      expect(amortRatio).toBeDefined();
+      expect(amortRatio!.ratio).toBeCloseTo(0.8); // 120k / 150k
+    });
+  });
+
+  describe("updateComponentRatios", () => {
+    it("creates new ratio on first observation", () => {
+      const newRatios = [{ component: "originations" as const, dow: 1, ratio: 0.5 }];
+      const updated = updateComponentRatios([], newRatios);
+      expect(updated).toHaveLength(1);
+      expect(updated[0].ewmaRatio).toBe(0.5);
+      expect(updated[0].observationCount).toBe(1);
+    });
+
+    it("EWMA updates on subsequent observations", () => {
+      const existing: ComponentRatioCorrection[] = [
+        { component: "originations", dow: 1, ewmaRatio: 0.5, observationCount: 1, lastUpdated: "2026-02-18" },
+      ];
+      const newRatios = [{ component: "originations" as const, dow: 1, ratio: 0.8 }];
+      const updated = updateComponentRatios(existing, newRatios, 0.15);
+      // EWMA: (1-0.15)*0.5 + 0.15*0.8 = 0.425 + 0.12 = 0.545
+      expect(updated[0].ewmaRatio).toBeCloseTo(0.545);
+      expect(updated[0].observationCount).toBe(2);
+    });
+  });
+
+  describe("getComponentRatio", () => {
+    it("returns 1.0 when no data", () => {
+      expect(getComponentRatio([], "originations", 1)).toBe(1.0);
+    });
+
+    it("returns ratio when data exists", () => {
+      const ratios: ComponentRatioCorrection[] = [
+        { component: "originations", dow: 1, ewmaRatio: 0.5, observationCount: 1, lastUpdated: "2026-02-18" },
+      ];
+      expect(getComponentRatio(ratios, "originations", 1)).toBe(0.5);
     });
   });
 });

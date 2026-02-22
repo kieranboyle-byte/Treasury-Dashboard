@@ -301,6 +301,16 @@ export interface ForecastDiagnostics {
     unconditionalVol: number;
     lastVol: number;
   };
+  /** Honeybear training data days (distinct from quilamBblDays). */
+  honeybearTrainingDays?: number;
+  /** Monthly seasonality multipliers (0-indexed month → multiplier). */
+  monthlySeasonality?: Record<number, number>;
+  /** Origination monthly growth rate (compounding). */
+  monthlyGrowthRate?: number;
+  /** Origination-to-net ratio for growth amplification. */
+  origToNetRatio?: number;
+  /** Per-DOW adjusted net BBL change used for deterministic trajectory. */
+  adjustedNetByDow?: Record<number, number>;
 }
 
 export interface ForecastResult {
@@ -311,6 +321,8 @@ export interface ForecastResult {
   dailyDriverPredictions?: DailyDriverPrediction[];
   diagnostics: ForecastDiagnostics;
   forecastVersion: string;
+  /** Forecast vs actuals comparison for overlapping dates. */
+  forecastAccuracy?: ForecastAccuracyRow[];
   /** Self-correction metadata (populated after ≥2 forecasts). */
   selfCorrection?: {
     correctionsApplied: number;
@@ -397,10 +409,42 @@ export interface CorrectionState {
   version: number;
   lastForecastVersion: string;
   corrections: BiasCorrection[];
+  /** Per-component, per-DOW multiplicative ratio corrections for the decomposition display */
+  componentRatios: ComponentRatioCorrection[];
   history: {
     date: string;
     errors: DriverDowError[];
   }[];
+}
+
+export type DecompositionComponent = "originations" | "amortisation" | "cancellations" | "defaults";
+
+export interface ComponentRatioCorrection {
+  component: DecompositionComponent;
+  dow: number;              // 0=Sun..6=Sat
+  /** EWMA of (actual_total / predicted_total). 1.0 = no correction */
+  ewmaRatio: number;
+  /** Number of observations that fed into this ratio */
+  observationCount: number;
+  lastUpdated: string;
+}
+
+export interface ForecastAccuracyRow {
+  date: string;
+  predicted: {
+    originations: number;
+    amortisation: number;
+    cancellations: number;
+    defaults: number;
+    bbl: number;
+  };
+  actual: {
+    originations: number;
+    amortisation: number;
+    cancellations: number;
+    defaults: number;
+    bbl: number;
+  };
 }
 
 // ─── API Response Types ──────────────────────────────────────────────────────
