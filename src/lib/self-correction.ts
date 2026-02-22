@@ -367,7 +367,7 @@ export function buildForecastAccuracy(
         originations: actual.originations ?? 0,
         amortisation: Math.abs(actual.amortisation ?? 0),
         cancellations: Math.abs(actual.cancellations ?? 0),
-        defaults: Math.abs(actual.defaults ?? 0),
+        defaults: actual.defaults ?? 0,
         bbl: actualBbl,
       },
     });

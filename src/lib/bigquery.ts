@@ -1075,8 +1075,8 @@ export async function queryForecastDecomposition(
       d.cancellations_36m, d.cancellation_count_36m,
       d.cancellations_monthly_rolling, d.cancellation_count_monthly_rolling,
       d.cancellations_monitor, d.cancellation_count_monitor,
-      -- Defaults
-      GREATEST(0, d.defaults) AS defaults, d.default_count,
+      -- Defaults (net of cures — negative means cures > new defaults, a BBL inflow)
+      d.defaults, d.default_count,
       d.defaults_12m, d.default_count_12m,
       d.defaults_24m, d.default_count_24m,
       d.defaults_36m, d.default_count_36m,
@@ -1503,7 +1503,7 @@ export async function queryQuilamDecomposition(days: number = 500): Promise<Fore
       d.cancellations_36m, d.cancellation_count_36m,
       d.cancellations_monthly_rolling, d.cancellation_count_monthly_rolling,
       d.cancellations_monitor, d.cancellation_count_monitor,
-      GREATEST(0, d.defaults) AS defaults, d.default_count,
+      d.defaults, d.default_count,
       d.defaults_12m, d.default_count_12m,
       d.defaults_24m, d.default_count_24m,
       d.defaults_36m, d.default_count_36m,

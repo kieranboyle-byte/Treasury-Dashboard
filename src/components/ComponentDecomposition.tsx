@@ -162,7 +162,7 @@ function exportModelCSV(
 
     return [
       esc(r.date), esc(r.source),
-      n(r.originations), n(Math.abs(r.amortisation)), n(Math.abs(r.cancellations)), n(Math.abs(r.defaults)),
+      n(r.originations), n(Math.abs(r.amortisation)), n(Math.abs(r.cancellations)), n(r.defaults),
       n(net), n(bblVal),
       ...perTermOrig, ...perTermAmort, ...perTermCanc, ...perTermDef,
       ...perTermOrigCnt, ...perTermCancCnt, ...perTermDefCnt,

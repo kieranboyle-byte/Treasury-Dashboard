@@ -1277,9 +1277,10 @@ export function runMonteCarlo(
       const rawCanc = Math.max(0, invertTransform(detByDriver[ci][t], fittedDrivers[ci]));
       totalCanc += fittedDrivers[ci].driver.modelType === "rate" ? rawCanc * pass1BBL : rawCanc;
     }
+    // Defaults can be negative (net cures) — no clamping
     let totalDef = 0;
     for (const di2 of defIndices) {
-      const rawDef = Math.max(0, invertTransform(detByDriver[di2][t], fittedDrivers[di2]));
+      const rawDef = invertTransform(detByDriver[di2][t], fittedDrivers[di2]);
       totalDef += fittedDrivers[di2].driver.modelType === "rate" ? rawDef * pass1BBL : rawDef;
     }
 
@@ -1432,12 +1433,12 @@ export function runMonteCarlo(
     const cancCntMon = Math.max(0, Math.round((countsByDow.cancellation_monitor[fDow] ?? 0) * fMonthMult));
     const totalCancCount = cancCnt12m + cancCnt24m + cancCnt36m + cancCntMr + cancCntMon;
 
-    // Per-term default counts (seasonal only — outflows grow via bookGrowth, not growth rate)
-    const defCnt12m = Math.max(0, Math.round((countsByDow.default_12m[fDow] ?? 0) * fMonthMult));
-    const defCnt24m = Math.max(0, Math.round((countsByDow.default_24m[fDow] ?? 0) * fMonthMult));
-    const defCnt36m = Math.max(0, Math.round((countsByDow.default_36m[fDow] ?? 0) * fMonthMult));
-    const defCntMr = Math.max(0, Math.round((countsByDow.default_monthly_rolling[fDow] ?? 0) * fMonthMult));
-    const defCntMon = Math.max(0, Math.round((countsByDow.default_monitor[fDow] ?? 0) * fMonthMult));
+    // Per-term default counts (net of cures — can be negative when cures > new defaults)
+    const defCnt12m = Math.round((countsByDow.default_12m[fDow] ?? 0) * fMonthMult);
+    const defCnt24m = Math.round((countsByDow.default_24m[fDow] ?? 0) * fMonthMult);
+    const defCnt36m = Math.round((countsByDow.default_36m[fDow] ?? 0) * fMonthMult);
+    const defCntMr = Math.round((countsByDow.default_monthly_rolling[fDow] ?? 0) * fMonthMult);
+    const defCntMon = Math.round((countsByDow.default_monitor[fDow] ?? 0) * fMonthMult);
     const totalDefCount = defCnt12m + defCnt24m + defCnt36m + defCntMr + defCntMon;
 
     // Component GBP totals: originations grow with business (growthMult),
@@ -1452,7 +1453,8 @@ export function runMonteCarlo(
     const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow] ?? 0) * fMonthMult * bookGrowth * growthMult * origRatio);
     const totalAmortGbp = Math.max(0, Math.abs((observedAmortByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * amortRatio);
     const totalCancGbp = Math.max(0, Math.abs((observedCancByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * cancRatio);
-    const totalDefGbp = Math.max(0, Math.abs((observedDefByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * defRatio);
+    // Defaults can be negative when cures > new defaults (net BBL inflow)
+    const totalDefGbp = (observedDefByDow[fDow] ?? 0) * fMonthMult * bookGrowth * defRatio;
 
     const origAov = totalOrigCount > 0 ? totalOrigGbp / totalOrigCount : 0;
 
@@ -1476,11 +1478,14 @@ export function runMonteCarlo(
     const cancGbpMr = totalCancCount > 0 ? totalCancGbp * cancCntMr / totalCancCount : 0;
     const cancGbpMon = totalCancCount > 0 ? totalCancGbp * cancCntMon / totalCancCount : 0;
 
-    const defGbp12m = totalDefCount > 0 ? totalDefGbp * defCnt12m / totalDefCount : 0;
-    const defGbp24m = totalDefCount > 0 ? totalDefGbp * defCnt24m / totalDefCount : 0;
-    const defGbp36m = totalDefCount > 0 ? totalDefGbp * defCnt36m / totalDefCount : 0;
-    const defGbpMr = totalDefCount > 0 ? totalDefGbp * defCntMr / totalDefCount : 0;
-    const defGbpMon = totalDefCount > 0 ? totalDefGbp * defCntMon / totalDefCount : 0;
+    // Distribute defaults GBP across terms: proportionally by absolute count,
+    // or evenly if total count is zero (avoids division by zero).
+    const absDefTotal = Math.abs(defCnt12m) + Math.abs(defCnt24m) + Math.abs(defCnt36m) + Math.abs(defCntMr) + Math.abs(defCntMon);
+    const defGbp12m = absDefTotal > 0 ? totalDefGbp * Math.abs(defCnt12m) / absDefTotal : totalDefGbp * 0.2;
+    const defGbp24m = absDefTotal > 0 ? totalDefGbp * Math.abs(defCnt24m) / absDefTotal : totalDefGbp * 0.2;
+    const defGbp36m = absDefTotal > 0 ? totalDefGbp * Math.abs(defCnt36m) / absDefTotal : totalDefGbp * 0.2;
+    const defGbpMr = absDefTotal > 0 ? totalDefGbp * Math.abs(defCntMr) / absDefTotal : totalDefGbp * 0.2;
+    const defGbpMon = absDefTotal > 0 ? totalDefGbp * Math.abs(defCntMon) / absDefTotal : totalDefGbp * 0.2;
 
     // Per-term origination metrics from DOW averages
     const tmByDow = countsByDow.term_metrics_by_dow;
