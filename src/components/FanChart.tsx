@@ -11,8 +11,8 @@ import {
   ResponsiveContainer,
   Legend,
 } from "recharts";
-import type { ForecastPoint, ComponentForecast } from "@/types";
-import { formatCurrencyAxis, formatCurrencyCompact } from "@/lib/formatters";
+import type { ForecastPoint, ComponentForecast, ForecastAccuracyRow } from "@/types";
+import { formatCurrencyAxis, formatCurrencyCompact, formatDisplayDate } from "@/lib/formatters";
 
 /** Compact currency with 2dp: £83.12M / £226.45k */
 function formatCompact2dp(value: number): string {
@@ -28,6 +28,7 @@ interface FanChartProps {
   previousForecast?: ForecastPoint[];
   threshold?: number | null;
   components?: ComponentForecast[];
+  forecastAccuracy?: ForecastAccuracyRow[];
 }
 
 interface ChartRow {
@@ -137,6 +138,7 @@ export default function FanChart({
   previousForecast,
   threshold,
   components,
+  forecastAccuracy,
 }: FanChartProps) {
   const hasPrevious = previousForecast && previousForecast.length > 0;
   const lastActualDate =
@@ -145,6 +147,7 @@ export default function FanChart({
 
   // Base case adjustments (% change from model mean)
   const [showBaseCase, setShowBaseCase] = useState(false);
+  const [showAccuracy, setShowAccuracy] = useState(false);
   const [adj, setAdj] = useState<BaseCaseAdjustments>({
     originations: 0,
     amortisation: 0,
@@ -260,6 +263,17 @@ export default function FanChart({
           />
           Show Base Case
         </label>
+        {forecastAccuracy && forecastAccuracy.length > 0 && (
+          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showAccuracy}
+              onChange={(e) => setShowAccuracy(e.target.checked)}
+              className="rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500/30"
+            />
+            Forecast Accuracy
+          </label>
+        )}
         <button
           onClick={() => exportCSV(data)}
           className="ml-auto px-3 py-1.5 text-xs font-medium rounded-md bg-slate-800 border border-slate-600 text-slate-300 hover:bg-slate-700 hover:text-white transition-colors"
@@ -546,6 +560,85 @@ export default function FanChart({
                   )}
                 </tr>
               ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Forecast Accuracy — component-level predicted vs actual */}
+      {showAccuracy && forecastAccuracy && forecastAccuracy.length > 0 && (
+        <div className="bg-slate-900 border border-slate-700 rounded-lg overflow-x-auto">
+          <p className="text-xs text-slate-400 font-semibold uppercase px-4 pt-3 mb-2">
+            Forecast Accuracy — Predicted vs Actual (Components)
+          </p>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-700">
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-left font-semibold">Date</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Orig (F)</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Orig (A)</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">&Delta;</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Amort (F)</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Amort (A)</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">&Delta;</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Def (F)</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Def (A)</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">&Delta;</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Canc (F)</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Canc (A)</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">&Delta;</th>
+              </tr>
+            </thead>
+            <tbody>
+              {forecastAccuracy.map((row) => {
+                const origDelta = row.actual.originations - row.predicted.originations;
+                const amortDelta = row.actual.amortisation - row.predicted.amortisation;
+                const defDelta = row.actual.defaults - row.predicted.defaults;
+                const cancDelta = row.actual.cancellations - row.predicted.cancellations;
+                return (
+                  <tr key={row.date} className="border-b border-slate-800">
+                    <td className="px-4 py-2 text-slate-300 tabular-nums whitespace-nowrap">
+                      {formatDisplayDate(row.date)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-400 text-right tabular-nums">
+                      {formatCurrencyCompact(row.predicted.originations)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-100 text-right tabular-nums">
+                      {formatCurrencyCompact(row.actual.originations)}
+                    </td>
+                    <td className={`px-4 py-2 text-right tabular-nums ${origDelta >= 0 ? "text-green-400" : "text-red-400"}`}>
+                      {formatCurrencyCompact(origDelta)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-400 text-right tabular-nums">
+                      {formatCurrencyCompact(row.predicted.amortisation)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-100 text-right tabular-nums">
+                      {formatCurrencyCompact(row.actual.amortisation)}
+                    </td>
+                    <td className={`px-4 py-2 text-right tabular-nums ${amortDelta >= 0 ? "text-green-400" : "text-red-400"}`}>
+                      {formatCurrencyCompact(amortDelta)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-400 text-right tabular-nums">
+                      {formatCurrencyCompact(row.predicted.defaults)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-100 text-right tabular-nums">
+                      {formatCurrencyCompact(row.actual.defaults)}
+                    </td>
+                    <td className={`px-4 py-2 text-right tabular-nums ${defDelta >= 0 ? "text-green-400" : "text-red-400"}`}>
+                      {formatCurrencyCompact(defDelta)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-400 text-right tabular-nums">
+                      {formatCurrencyCompact(row.predicted.cancellations)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-100 text-right tabular-nums">
+                      {formatCurrencyCompact(row.actual.cancellations)}
+                    </td>
+                    <td className={`px-4 py-2 text-right tabular-nums ${cancDelta >= 0 ? "text-green-400" : "text-red-400"}`}>
+                      {formatCurrencyCompact(cancDelta)}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

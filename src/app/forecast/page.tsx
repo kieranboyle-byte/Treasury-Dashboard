@@ -257,6 +257,7 @@ export default function ForecastPage() {
         forecast={forecast.forecast}
         previousForecast={previousForecast}
         components={forecast.components}
+        forecastAccuracy={forecast.forecastAccuracy}
       />
 
       <ForecastKPIGrid forecast={forecast} backtest={backtest} />
@@ -268,7 +269,6 @@ export default function ForecastPage() {
           trainingData={data.trainingData}
           forecast={forecast.forecast}
           dailyDriverPredictions={forecast.dailyDriverPredictions}
-          forecastAccuracy={forecast.forecastAccuracy}
         />
       </CollapsiblePanel>
 

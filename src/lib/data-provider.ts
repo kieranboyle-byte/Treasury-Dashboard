@@ -165,8 +165,9 @@ export async function runForecastModel(
     queryQuilamDecomposition(),
   ]);
 
-  // Train on Honeybear components, but use Quilam BBL as the actual line + starting point
-  const forecast = await getOrRunForecast(trainingResponse.rows, horizon, quilamActuals);
+  // Train on Honeybear components, but use Quilam BBL as the actual line + starting point.
+  // Pass Quilam decomposition so per-DOW component averages use Quilam's actual patterns.
+  const forecast = await getOrRunForecast(trainingResponse.rows, horizon, quilamActuals, quilamDecomp.rows);
   const backtest = computeBacktest(forecast.actual, forecast.forecast);
   // Return Quilam decomposition for display (actual rows), not Honeybear training data
   return { forecast, backtest, trainingData: quilamDecomp.rows };

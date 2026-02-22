@@ -11,7 +11,7 @@ import {
   Legend,
   ReferenceLine,
 } from "recharts";
-import type { ComponentForecast, DailyDecompositionRow, DailyDriverPrediction, ForecastPoint, ForecastAccuracyRow } from "@/types";
+import type { ComponentForecast, DailyDecompositionRow, DailyDriverPrediction, ForecastPoint } from "@/types";
 import { formatDisplayDate, formatCurrencyAxis, formatDriverLabel, formatCurrencyCompact } from "@/lib/formatters";
 
 interface ComponentDecompositionProps {
@@ -21,8 +21,6 @@ interface ComponentDecompositionProps {
   forecast?: ForecastPoint[];
   /** Per-day deterministic driver predictions from the MC engine. */
   dailyDriverPredictions?: DailyDriverPrediction[];
-  /** Previous forecast vs actuals comparison data */
-  forecastAccuracy?: ForecastAccuracyRow[];
 }
 
 /** Compute activity date = snapshot_date − 1 day (T-1 convention). */
@@ -219,7 +217,6 @@ export default function ComponentDecomposition({
   trainingData,
   forecast,
   dailyDriverPredictions,
-  forecastAccuracy,
 }: ComponentDecompositionProps) {
   // Build all available rows: actual decomposition from training data + forecasted values
   const allRows = useMemo(() => {
@@ -435,7 +432,6 @@ export default function ComponentDecomposition({
   // Track per-date agreement counts (populated when drilldown is fetched)
   const [dateCounts, setDateCounts] = useState<Record<string, { originations: number; defaults: number }>>({});
   const [showAssumptions, setShowAssumptions] = useState(false);
-  const [showAccuracy, setShowAccuracy] = useState(true);
 
   const handleRowClick = useCallback(async (row: DecompRow) => {
     // Only allow drill-down on actual rows (we have BQ data for those)
@@ -743,97 +739,6 @@ export default function ComponentDecomposition({
               })}
             </tbody>
           </table>
-        </div>
-      )}
-
-      {/* Forecast Accuracy — predicted vs actual for overlapping dates */}
-      {forecastAccuracy && forecastAccuracy.length > 0 && (
-        <div className="bg-slate-900 border border-slate-700 rounded-lg overflow-x-auto">
-          <button
-            onClick={() => setShowAccuracy((v) => !v)}
-            className="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-slate-800/40 transition-colors"
-          >
-            <span className="text-xs text-slate-400 font-semibold uppercase">
-              Forecast Accuracy — Predicted vs Actual
-            </span>
-            <span className="text-slate-500 text-xs">{showAccuracy ? "\u25B2" : "\u25BC"}</span>
-          </button>
-          {showAccuracy && (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-700">
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-left font-semibold">Date</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Orig (F)</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Orig (A)</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">&Delta;</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Amort (F)</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Amort (A)</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">&Delta;</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Def (F)</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Def (A)</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">&Delta;</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Canc (F)</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Canc (A)</th>
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">&Delta;</th>
-                </tr>
-              </thead>
-              <tbody>
-                {forecastAccuracy.map((row) => {
-                  const origDelta = row.actual.originations - row.predicted.originations;
-                  const amortDelta = row.actual.amortisation - row.predicted.amortisation;
-                  const defDelta = row.actual.defaults - row.predicted.defaults;
-                  const cancDelta = row.actual.cancellations - row.predicted.cancellations;
-                  return (
-                    <tr key={row.date} className="border-b border-slate-800">
-                      <td className="px-4 py-2 text-slate-300 tabular-nums whitespace-nowrap">
-                        {formatDisplayDate(row.date)}
-                      </td>
-                      {/* Originations */}
-                      <td className="px-4 py-2 text-slate-400 text-right tabular-nums">
-                        {formatCurrencyCompact(row.predicted.originations)}
-                      </td>
-                      <td className="px-4 py-2 text-slate-100 text-right tabular-nums">
-                        {formatCurrencyCompact(row.actual.originations)}
-                      </td>
-                      <td className={`px-4 py-2 text-right tabular-nums ${origDelta >= 0 ? "text-green-400" : "text-red-400"}`}>
-                        {formatCurrencyCompact(origDelta)}
-                      </td>
-                      {/* Amortisation */}
-                      <td className="px-4 py-2 text-slate-400 text-right tabular-nums">
-                        {formatCurrencyCompact(row.predicted.amortisation)}
-                      </td>
-                      <td className="px-4 py-2 text-slate-100 text-right tabular-nums">
-                        {formatCurrencyCompact(row.actual.amortisation)}
-                      </td>
-                      <td className={`px-4 py-2 text-right tabular-nums ${amortDelta >= 0 ? "text-green-400" : "text-red-400"}`}>
-                        {formatCurrencyCompact(amortDelta)}
-                      </td>
-                      {/* Defaults */}
-                      <td className="px-4 py-2 text-slate-400 text-right tabular-nums">
-                        {formatCurrencyCompact(row.predicted.defaults)}
-                      </td>
-                      <td className="px-4 py-2 text-slate-100 text-right tabular-nums">
-                        {formatCurrencyCompact(row.actual.defaults)}
-                      </td>
-                      <td className={`px-4 py-2 text-right tabular-nums ${defDelta >= 0 ? "text-green-400" : "text-red-400"}`}>
-                        {formatCurrencyCompact(defDelta)}
-                      </td>
-                      {/* Cancellations */}
-                      <td className="px-4 py-2 text-slate-400 text-right tabular-nums">
-                        {formatCurrencyCompact(row.predicted.cancellations)}
-                      </td>
-                      <td className="px-4 py-2 text-slate-100 text-right tabular-nums">
-                        {formatCurrencyCompact(row.actual.cancellations)}
-                      </td>
-                      <td className={`px-4 py-2 text-right tabular-nums ${cancDelta >= 0 ? "text-green-400" : "text-red-400"}`}>
-                        {formatCurrencyCompact(cancDelta)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
         </div>
       )}
 

@@ -1769,7 +1769,8 @@ export function generateForecast(
   horizon: number = 150,
   numPaths: number = 10000,
   alpha: number = 0.02,
-  quilamActuals?: { date: string; bbl: number }[]
+  quilamActuals?: { date: string; bbl: number }[],
+  quilamDecomp?: DailyDecompositionRow[]
 ): ForecastResult {
   const sorted = [...trainingData].sort((a, b) =>
     a.snapshot_date.localeCompare(b.snapshot_date)
@@ -1890,6 +1891,41 @@ export function generateForecast(
           ? compDowWSums[c][dow] / compDowWTotals[c][dow]
           : overall;
       }
+    }
+  }
+
+  // ── Override per-DOW component averages with Quilam decomposition ────────
+  // Honeybear per-DOW averages may differ significantly from Quilam's actual
+  // per-DOW patterns (e.g. Saturday originations).  Where Quilam has ≥ 2
+  // observations for a DOW, use Quilam's average directly.  Simple mean
+  // (not recency-weighted) because the Quilam sample is small.
+  // Same threshold pattern as adjustedNetByDow (Quilam BBL override).
+  if (quilamDecomp && quilamDecomp.length > 2) {
+    const compNames = ["originations", "amortisation", "cancellations", "defaults"] as const;
+    const qdDowSums: Record<string, Record<number, number>> = {};
+    const qdDowCounts: Record<string, Record<number, number>> = {};
+    for (const c of compNames) { qdDowSums[c] = {}; qdDowCounts[c] = {}; }
+
+    for (const row of quilamDecomp) {
+      const [y_, m_, d_] = row.snapshot_date.split("-").map(Number);
+      const actDate = new Date(Date.UTC(y_, m_ - 1, d_ - 1));
+      const dow = actDate.getUTCDay();
+      for (const c of compNames) {
+        const val = row[c] as number;
+        qdDowSums[c][dow] = (qdDowSums[c][dow] ?? 0) + val;
+        qdDowCounts[c][dow] = (qdDowCounts[c][dow] ?? 0) + 1;
+      }
+    }
+
+    for (let dow = 0; dow < 7; dow++) {
+      if ((qdDowCounts["originations"][dow] ?? 0) >= 2)
+        observedOrigByDow[dow] = qdDowSums["originations"][dow] / qdDowCounts["originations"][dow];
+      if ((qdDowCounts["amortisation"][dow] ?? 0) >= 2)
+        observedAmortByDow[dow] = qdDowSums["amortisation"][dow] / qdDowCounts["amortisation"][dow];
+      if ((qdDowCounts["cancellations"][dow] ?? 0) >= 2)
+        observedCancByDow[dow] = qdDowSums["cancellations"][dow] / qdDowCounts["cancellations"][dow];
+      if ((qdDowCounts["defaults"][dow] ?? 0) >= 2)
+        observedDefByDow[dow] = qdDowSums["defaults"][dow] / qdDowCounts["defaults"][dow];
     }
   }
 
@@ -2156,6 +2192,60 @@ export function generateForecast(
           };
         } else {
           countsByDow.term_metrics_by_dow[tb][dow] = { ...ZERO_TERM_METRICS };
+        }
+      }
+    }
+  }
+
+  // ── Override per-DOW counts with Quilam decomposition ───────────────────
+  // Same pattern as the GBP override above: Honeybear per-term counts may be
+  // very different from Quilam's.  E.g. Honeybear default counts per DOW are
+  // tiny fractions (round to 0) while Quilam has real default activity.
+  // This ensures counts and GBP values are consistent in the decomposition.
+  if (quilamDecomp && quilamDecomp.length > 2) {
+    const termBucketsQ = TERM_BUCKETS;
+    const countFields = ["origination_count", "cancellation_count", "default_count"] as const;
+    const countKeyPrefixes = ["origination", "cancellation", "default"] as const;
+
+    // Accumulate per-term, per-DOW count sums and observation counts from Quilam
+    const qdCntSums: Record<string, Record<string, Record<number, number>>> = {};
+    const qdCntObs: Record<string, Record<string, Record<number, number>>> = {};
+    for (const prefix of countKeyPrefixes) {
+      qdCntSums[prefix] = {};
+      qdCntObs[prefix] = {};
+      for (const tb of termBucketsQ) {
+        qdCntSums[prefix][tb] = {};
+        qdCntObs[prefix][tb] = {};
+      }
+    }
+
+    for (const row of quilamDecomp) {
+      const [y_, m_, d_] = row.snapshot_date.split("-").map(Number);
+      const actDate = new Date(Date.UTC(y_, m_ - 1, d_ - 1));
+      const dow = actDate.getUTCDay();
+      for (let ci = 0; ci < countFields.length; ci++) {
+        const prefix = countKeyPrefixes[ci];
+        const fieldBase = countFields[ci];
+        for (const tb of termBucketsQ) {
+          const field = `${fieldBase}_${tb}` as keyof DailyDecompositionRow;
+          const val = (row[field] as number) ?? 0;
+          qdCntSums[prefix][tb][dow] = (qdCntSums[prefix][tb][dow] ?? 0) + val;
+          qdCntObs[prefix][tb][dow] = (qdCntObs[prefix][tb][dow] ?? 0) + 1;
+        }
+      }
+    }
+
+    // Override per-term, per-DOW counts where Quilam has ≥ 2 observations
+    for (let ci = 0; ci < countKeyPrefixes.length; ci++) {
+      const prefix = countKeyPrefixes[ci];
+      for (const tb of termBucketsQ) {
+        const cKey = `${prefix}_${tb}` as keyof CountsByDow;
+        for (let dow = 0; dow < 7; dow++) {
+          const obs = qdCntObs[prefix][tb][dow] ?? 0;
+          if (obs >= 2) {
+            (countsByDow[cKey] as Record<number, number>)[dow] =
+              qdCntSums[prefix][tb][dow] / obs;
+          }
         }
       }
     }
@@ -2491,7 +2581,8 @@ const forecastStore: ForecastStore = {
 export async function getOrRunForecast(
   trainingData: DailyDecompositionRow[],
   horizon: number = 90,
-  quilamActuals?: { date: string; bbl: number }[]
+  quilamActuals?: { date: string; bbl: number }[],
+  quilamDecomp?: DailyDecompositionRow[]
 ): Promise<ForecastResult> {
   const maxTrainingDate = trainingData.reduce(
     (max, r) => (r.snapshot_date > max ? r.snapshot_date : max),
@@ -2503,7 +2594,10 @@ export async function getOrRunForecast(
   const maxActualsDate = quilamActuals && quilamActuals.length > 0
     ? quilamActuals.reduce((max, a) => (a.date > max ? a.date : max), "")
     : "";
-  const cacheKey = `${maxTrainingDate}|${maxActualsDate}|${horizon}`;
+  const maxDecompDate = quilamDecomp && quilamDecomp.length > 0
+    ? quilamDecomp.reduce((max, r) => (r.snapshot_date > max ? r.snapshot_date : max), "")
+    : "";
+  const cacheKey = `${maxTrainingDate}|${maxActualsDate}|${maxDecompDate}|${horizon}`;
 
   // Cache hit — return existing result (with safe fallback if evicted)
   if (
@@ -2522,7 +2616,7 @@ export async function getOrRunForecast(
 
   // Run forecast (wrapped in a promise for deduplication)
   const promise = Promise.resolve().then(() =>
-    generateForecast(trainingData, horizon, 10000, 0.02, quilamActuals)
+    generateForecast(trainingData, horizon, 10000, 0.02, quilamActuals, quilamDecomp)
   );
   forecastStore.pending = promise;
   forecastStore.pendingDate = cacheKey;
