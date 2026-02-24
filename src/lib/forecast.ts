@@ -700,6 +700,23 @@ export function boxMullerNormal(rand: () => number): number {
   return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
 }
 
+/**
+ * Sample from a Poisson distribution with mean lambda.
+ * Normal approximation for lambda > 20; Knuth's algorithm for small lambda.
+ * Always returns a non-negative integer.
+ */
+function poissonSample(lambda: number, rand: () => number): number {
+  if (lambda <= 0) return 0;
+  if (lambda > 20) {
+    return Math.max(0, Math.round(lambda + Math.sqrt(lambda) * boxMullerNormal(rand)));
+  }
+  const L = Math.exp(-lambda);
+  let k = 0;
+  let p = 1;
+  do { k++; p *= rand(); } while (p > L);
+  return k - 1;
+}
+
 // ─── GARCH(1,1) ─────────────────────────────────────────────────────────────
 //
 // σ²[t] = ω + α·ε²[t-1] + β·σ²[t-1]
@@ -1157,10 +1174,12 @@ export function runMonteCarlo(
   /** Number of Quilam BBL actuals available.  When < 90, the model uses
    *  per-DOW averages instead of ridge regression calibration, disables
    *  bookGrowth positive feedback, and skips growth amplification. */
-  quilamDataLength: number = 0
+  quilamDataLength: number = 0,
+  componentCV: { orig: Record<number, number>; amort: Record<number, number>; canc: Record<number, number>; defStd: Record<number, number> } = { orig: {}, amort: {}, canc: {}, defStd: {} }
 ): { percentiles: ForecastPoint[]; deterministicBBL: number[]; dailyDriverPredictions: DailyDriverPrediction[]; regimeParams: ReturnType<typeof fitRegimeModel>; jumpParams: JumpParams; choleskyL: number[][]; garch: GarchParams } {
   const blockLength = phase === 0 ? 3 : phase === 1 ? 5 : 7;
   const rand = mulberry32(42);
+  const componentRand = mulberry32(7); // separate PRNG for component noise
   const numDrivers = fittedDrivers.length;
 
   // ── Seasonality normalization ──────────────────────────────────────────
@@ -1417,20 +1436,20 @@ export function runMonteCarlo(
     // compounding effect.
     const growthMult = Math.pow(1 + monthlyGrowthRate, t / 30);
 
-    // Per-term origination counts (with seasonal + growth scaling)
-    const origCnt12m = Math.max(0, Math.round((countsByDow.origination_12m[fDow] ?? 0) * fMonthMult * growthMult));
-    const origCnt24m = Math.max(0, Math.round((countsByDow.origination_24m[fDow] ?? 0) * fMonthMult * growthMult));
-    const origCnt36m = Math.max(0, Math.round((countsByDow.origination_36m[fDow] ?? 0) * fMonthMult * growthMult));
-    const origCntMr = Math.max(0, Math.round((countsByDow.origination_monthly_rolling[fDow] ?? 0) * fMonthMult * growthMult));
-    const origCntMon = Math.max(0, Math.round((countsByDow.origination_monitor[fDow] ?? 0) * fMonthMult * growthMult));
+    // Per-term origination counts (Poisson noise around scaled mean)
+    const origCnt12m = poissonSample((countsByDow.origination_12m[fDow] ?? 0) * fMonthMult * growthMult, componentRand);
+    const origCnt24m = poissonSample((countsByDow.origination_24m[fDow] ?? 0) * fMonthMult * growthMult, componentRand);
+    const origCnt36m = poissonSample((countsByDow.origination_36m[fDow] ?? 0) * fMonthMult * growthMult, componentRand);
+    const origCntMr = poissonSample((countsByDow.origination_monthly_rolling[fDow] ?? 0) * fMonthMult * growthMult, componentRand);
+    const origCntMon = poissonSample((countsByDow.origination_monitor[fDow] ?? 0) * fMonthMult * growthMult, componentRand);
     const totalOrigCount = origCnt12m + origCnt24m + origCnt36m + origCntMr + origCntMon;
 
-    // Per-term cancellation counts (seasonal only — outflows grow via bookGrowth, not growth rate)
-    const cancCnt12m = Math.max(0, Math.round((countsByDow.cancellation_12m[fDow] ?? 0) * fMonthMult));
-    const cancCnt24m = Math.max(0, Math.round((countsByDow.cancellation_24m[fDow] ?? 0) * fMonthMult));
-    const cancCnt36m = Math.max(0, Math.round((countsByDow.cancellation_36m[fDow] ?? 0) * fMonthMult));
-    const cancCntMr = Math.max(0, Math.round((countsByDow.cancellation_monthly_rolling[fDow] ?? 0) * fMonthMult));
-    const cancCntMon = Math.max(0, Math.round((countsByDow.cancellation_monitor[fDow] ?? 0) * fMonthMult));
+    // Per-term cancellation counts (Poisson noise, seasonal only)
+    const cancCnt12m = poissonSample((countsByDow.cancellation_12m[fDow] ?? 0) * fMonthMult, componentRand);
+    const cancCnt24m = poissonSample((countsByDow.cancellation_24m[fDow] ?? 0) * fMonthMult, componentRand);
+    const cancCnt36m = poissonSample((countsByDow.cancellation_36m[fDow] ?? 0) * fMonthMult, componentRand);
+    const cancCntMr = poissonSample((countsByDow.cancellation_monthly_rolling[fDow] ?? 0) * fMonthMult, componentRand);
+    const cancCntMon = poissonSample((countsByDow.cancellation_monitor[fDow] ?? 0) * fMonthMult, componentRand);
     const totalCancCount = cancCnt12m + cancCnt24m + cancCnt36m + cancCntMr + cancCntMon;
 
     // Per-term default counts (net of cures — can be negative when cures > new defaults)
@@ -1450,11 +1469,20 @@ export function runMonteCarlo(
     const cancRatio = getComponentRatio(componentRatios, "cancellations", fDow);
     const defRatio = getComponentRatio(componentRatios, "defaults", fDow);
 
-    const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow] ?? 0) * fMonthMult * bookGrowth * growthMult * origRatio);
-    const totalAmortGbp = Math.max(0, Math.abs((observedAmortByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * amortRatio);
-    const totalCancGbp = Math.max(0, Math.abs((observedCancByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * cancRatio);
-    // Defaults can be negative when cures > new defaults (net BBL inflow)
-    const totalDefGbp = (observedDefByDow[fDow] ?? 0) * fMonthMult * bookGrowth * defRatio;
+    // Log-normal noise (mean-preserving: E[exp(cv*z - 0.5*cv²)] = 1)
+    const oCV = componentCV.orig[fDow] ?? 0.3;
+    const aCV = componentCV.amort[fDow] ?? 0.15;
+    const cCV = componentCV.canc[fDow] ?? 0.4;
+    const oZ = boxMullerNormal(componentRand);
+    const aZ = boxMullerNormal(componentRand);
+    const cZ = boxMullerNormal(componentRand);
+    const dZ = boxMullerNormal(componentRand);
+
+    const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow] ?? 0) * fMonthMult * bookGrowth * growthMult * origRatio * Math.exp(oCV * oZ - 0.5 * oCV * oCV));
+    const totalAmortGbp = Math.max(0, Math.abs((observedAmortByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * amortRatio * Math.exp(aCV * aZ - 0.5 * aCV * aCV));
+    const totalCancGbp = Math.max(0, Math.abs((observedCancByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * cancRatio * Math.exp(cCV * cZ - 0.5 * cCV * cCV));
+    // Defaults: additive noise (can be negative when cures > new defaults)
+    const totalDefGbp = (observedDefByDow[fDow] ?? 0) * fMonthMult * bookGrowth * defRatio + (componentCV.defStd[fDow] ?? 0) * dZ;
 
     const origAov = totalOrigCount > 0 ? totalOrigGbp / totalOrigCount : 0;
 
@@ -1931,6 +1959,52 @@ export function generateForecast(
         observedCancByDow[dow] = qdDowSums["cancellations"][dow] / qdDowCounts["cancellations"][dow];
       if ((qdDowCounts["defaults"][dow] ?? 0) >= 2)
         observedDefByDow[dow] = qdDowSums["defaults"][dow] / qdDowCounts["defaults"][dow];
+    }
+  }
+
+  // ── Per-DOW component CV for stochastic decomposition ─────────────────
+  // Computes coefficient of variation (std / |mean|) per DOW for each
+  // component.  Used in Pass 2 to add realistic day-to-day noise so the
+  // component chart doesn't repeat identically every week.
+  const componentCV = {
+    orig: {} as Record<number, number>,
+    amort: {} as Record<number, number>,
+    canc: {} as Record<number, number>,
+    defStd: {} as Record<number, number>, // additive std, not CV
+  };
+  {
+    const dowVals = {
+      o: Array.from({ length: 7 }, () => [] as number[]),
+      a: Array.from({ length: 7 }, () => [] as number[]),
+      c: Array.from({ length: 7 }, () => [] as number[]),
+      d: Array.from({ length: 7 }, () => [] as number[]),
+    };
+    if (quilamDecomp && quilamDecomp.length > 2) {
+      for (const row of quilamDecomp) {
+        const [y_, m_, d_] = row.snapshot_date.split("-").map(Number);
+        const dow = new Date(Date.UTC(y_, m_ - 1, d_ - 1)).getUTCDay();
+        dowVals.o[dow].push(row.originations as number);
+        dowVals.a[dow].push(Math.abs(row.amortisation as number));
+        dowVals.c[dow].push(Math.abs(row.cancellations as number));
+        dowVals.d[dow].push(row.defaults as number);
+      }
+    }
+    const cvFromArr = (arr: number[], fallback: number) => {
+      if (arr.length < 2) return fallback;
+      const m = arr.reduce((a, b) => a + b, 0) / arr.length;
+      const v = arr.reduce((s, x) => s + (x - m) ** 2, 0) / arr.length;
+      return Math.abs(m) > 1e-6 ? Math.min(1.5, Math.sqrt(v) / Math.abs(m)) : fallback;
+    };
+    const stdFromArr = (arr: number[], fallback: number) => {
+      if (arr.length < 2) return fallback;
+      const m = arr.reduce((a, b) => a + b, 0) / arr.length;
+      return Math.sqrt(arr.reduce((s, x) => s + (x - m) ** 2, 0) / arr.length);
+    };
+    for (let dow = 0; dow < 7; dow++) {
+      componentCV.orig[dow] = cvFromArr(dowVals.o[dow], 0.3);
+      componentCV.amort[dow] = cvFromArr(dowVals.a[dow], 0.15);
+      componentCV.canc[dow] = cvFromArr(dowVals.c[dow], 0.4);
+      componentCV.defStd[dow] = stdFromArr(dowVals.d[dow], Math.abs(observedDefByDow[dow] ?? 0) * 0.5);
     }
   }
 
@@ -2418,7 +2492,8 @@ export function generateForecast(
     origToNetRatio,
     componentRatios,
     quilamDataMonth,
-    sortedQuilam ? sortedQuilam.length : 0
+    sortedQuilam ? sortedQuilam.length : 0,
+    componentCV
   );
 
   // Build actuals — prefer Quilam BBL when available

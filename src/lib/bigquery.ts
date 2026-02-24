@@ -754,8 +754,10 @@ export async function queryForecastDecomposition(
         SELECT
           _snapshot_date,
           agreement_number,
+          agreement_started_date,
           settled_date,
           outstanding_principal_net,
+          COALESCE(principal_net_total_due, 0) AS principal_net_total_due,
           current_default_status,
           loan_term_months,
           interest_rate,
@@ -819,7 +821,10 @@ export async function queryForecastDecomposition(
           prev.valuation_type AS prev_vtype,
           curr.original_principal_interest_installment_net AS curr_monthly_payment,
           curr.original_residual_value_amount AS curr_rv,
-          curr.interest_rate AS curr_yield
+          curr.interest_rate AS curr_yield,
+          curr.principal_net_total_due AS curr_pntd,
+          curr.agreement_started_date AS curr_started,
+          c.d1 AS prev_snapshot_date
         FROM consecutive c
         INNER JOIN hb curr ON curr._snapshot_date = c.d2
         LEFT JOIN hb prev ON prev._snapshot_date = c.d1 AND prev.agreement_number = curr.agreement_number
@@ -841,7 +846,10 @@ export async function queryForecastDecomposition(
           prev.valuation_type AS prev_vtype,
           NULL AS curr_monthly_payment,
           NULL AS curr_rv,
-          NULL AS curr_yield
+          NULL AS curr_yield,
+          NULL AS curr_pntd,
+          NULL AS curr_started,
+          c.d1 AS prev_snapshot_date
         FROM consecutive c
         INNER JOIN hb prev ON prev._snapshot_date = c.d1
         LEFT JOIN hb curr ON curr._snapshot_date = c.d2 AND curr.agreement_number = prev.agreement_number
@@ -853,79 +861,81 @@ export async function queryForecastDecomposition(
           snapshot_date,
 
           -- ── Total originations ──
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL
-                   THEN curr_bv ELSE 0 END) AS originations,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL) AS origination_count,
+          -- Valued at principal_net_total_due to match the BB Bridge (same as bridge sort=2 line)
+          -- Filter on curr_started >= prev_snapshot_date mirrors the bridge's agreement_started_date >= @date1
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date
+                   THEN curr_pntd ELSE 0 END) AS originations,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date) AS origination_count,
 
           -- ── Originations by term ──
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
-                   THEN curr_bv ELSE 0 END) AS originations_12m,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m') AS origination_count_12m,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
-                   THEN curr_bv ELSE 0 END) AS originations_24m,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m') AS origination_count_24m,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
-                   THEN curr_bv ELSE 0 END) AS originations_36m,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m') AS origination_count_36m,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
-                   THEN curr_bv ELSE 0 END) AS originations_monthly_rolling,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling') AS origination_count_monthly_rolling,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
-                   THEN curr_bv ELSE 0 END) AS originations_monitor,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor') AS origination_count_monitor,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m'
+                   THEN curr_pntd ELSE 0 END) AS originations_12m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m') AS origination_count_12m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m'
+                   THEN curr_pntd ELSE 0 END) AS originations_24m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m') AS origination_count_24m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m'
+                   THEN curr_pntd ELSE 0 END) AS originations_36m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m') AS origination_count_36m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling'
+                   THEN curr_pntd ELSE 0 END) AS originations_monthly_rolling,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling') AS origination_count_monthly_rolling,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor'
+                   THEN curr_pntd ELSE 0 END) AS originations_monitor,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor') AS origination_count_monitor,
 
           -- Backward compat: standard = 12m + 24m + 36m + other
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype LIKE 'standard%'
-                   THEN curr_bv ELSE 0 END) AS originations_standard,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype LIKE 'standard%') AS origination_count_standard,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype LIKE 'standard%'
+                   THEN curr_pntd ELSE 0 END) AS originations_standard,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype LIKE 'standard%') AS origination_count_standard,
           -- Legacy secondary (always 0 in new model)
           CAST(0 AS FLOAT64) AS originations_secondary,
           CAST(0 AS INT64) AS origination_count_secondary,
 
           -- ── Per-term origination metrics (weighted averages for new agreements) ──
-          -- AOV per term
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
-                   THEN curr_bv END) AS aov_12m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
-                   THEN curr_bv END) AS aov_24m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
-                   THEN curr_bv END) AS aov_36m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
-                   THEN curr_bv END) AS aov_mr,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
-                   THEN curr_bv END) AS aov_mon,
+          -- AOV per term (at principal_net_total_due, matching bridge)
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m'
+                   THEN curr_pntd END) AS aov_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m'
+                   THEN curr_pntd END) AS aov_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m'
+                   THEN curr_pntd END) AS aov_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling'
+                   THEN curr_pntd END) AS aov_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor'
+                   THEN curr_pntd END) AS aov_mon,
           -- Monthly payment per term
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m'
                    THEN curr_monthly_payment END) AS mp_12m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m'
                    THEN curr_monthly_payment END) AS mp_24m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m'
                    THEN curr_monthly_payment END) AS mp_36m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling'
                    THEN curr_monthly_payment END) AS mp_mr,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor'
                    THEN curr_monthly_payment END) AS mp_mon,
           -- Device RV per term
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m'
                    THEN curr_rv END) AS rv_12m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m'
                    THEN curr_rv END) AS rv_24m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m'
                    THEN curr_rv END) AS rv_36m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling'
                    THEN curr_rv END) AS rv_mr,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor'
                    THEN curr_rv END) AS rv_mon,
           -- Yield per term
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m'
                    THEN curr_yield END) AS yield_12m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m'
                    THEN curr_yield END) AS yield_24m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m'
                    THEN curr_yield END) AS yield_36m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling'
                    THEN curr_yield END) AS yield_mr,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor'
                    THEN curr_yield END) AS yield_mon,
 
           -- ── Total amortisation ──
@@ -1100,7 +1110,7 @@ export async function queryForecastDecomposition(
     query: decompSql,
     params: { days },
     location: LOCATION,
-    maximumBytesBilled: "15000000000", // 15 GB for self-join
+    maximumBytesBilled: "20000000000", // 20 GB for self-join (includes principal_net_total_due)
   });
 
   const decomposed: DailyDecompositionRow[] = (rows as Record<string, unknown>[])
@@ -1237,6 +1247,7 @@ export async function queryQuilamDecomposition(days: number = 500): Promise<Fore
         SELECT
           _snapshot_date,
           agreement_number,
+          agreement_started_date,
           settled_date,
           loan_term_months,
           asset_category,
@@ -1283,7 +1294,9 @@ export async function queryQuilamDecomposition(days: number = 500): Promise<Fore
           curr.principal AS curr_principal,
           curr.monthly_payment AS curr_monthly_payment,
           curr.device_rv AS curr_rv,
-          curr.yield_pct AS curr_yield
+          curr.yield_pct AS curr_yield,
+          curr.agreement_started_date AS curr_started,
+          c.d1 AS prev_snapshot_date
         FROM consecutive c
         INNER JOIN ppr curr ON curr._snapshot_date = c.d2
         LEFT JOIN ppr prev ON prev._snapshot_date = c.d1 AND prev.agreement_number = curr.agreement_number
@@ -1306,7 +1319,9 @@ export async function queryQuilamDecomposition(days: number = 500): Promise<Fore
           NULL AS curr_principal,
           NULL AS curr_monthly_payment,
           NULL AS curr_rv,
-          NULL AS curr_yield
+          NULL AS curr_yield,
+          NULL AS curr_started,
+          c.d1 AS prev_snapshot_date
         FROM consecutive c
         INNER JOIN ppr prev ON prev._snapshot_date = c.d1
         LEFT JOIN ppr curr ON curr._snapshot_date = c.d2 AND curr.agreement_number = prev.agreement_number
@@ -1315,52 +1330,53 @@ export async function queryQuilamDecomposition(days: number = 500): Promise<Fore
       decomp AS (
         SELECT
           snapshot_date,
-          -- Originations: new agreements (BBL contribution)
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL
-                   THEN curr_bv ELSE 0 END) AS originations,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL) AS origination_count,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
-                   THEN curr_bv ELSE 0 END) AS originations_12m,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m') AS origination_count_12m,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
-                   THEN curr_bv ELSE 0 END) AS originations_24m,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m') AS origination_count_24m,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
-                   THEN curr_bv ELSE 0 END) AS originations_36m,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m') AS origination_count_36m,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
-                   THEN curr_bv ELSE 0 END) AS originations_monthly_rolling,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling') AS origination_count_monthly_rolling,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
-                   THEN curr_bv ELSE 0 END) AS originations_monitor,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor') AS origination_count_monitor,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype LIKE 'standard%'
-                   THEN curr_bv ELSE 0 END) AS originations_standard,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype LIKE 'standard%') AS origination_count_standard,
+          -- Originations: new agreements valued at principal_net_total_due (matches BB Bridge)
+          -- Filter on curr_started >= prev_snapshot_date mirrors the bridge's agreement_started_date >= @date1
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date
+                   THEN curr_principal ELSE 0 END) AS originations,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date) AS origination_count,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m'
+                   THEN curr_principal ELSE 0 END) AS originations_12m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m') AS origination_count_12m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m'
+                   THEN curr_principal ELSE 0 END) AS originations_24m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m') AS origination_count_24m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m'
+                   THEN curr_principal ELSE 0 END) AS originations_36m,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m') AS origination_count_36m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling'
+                   THEN curr_principal ELSE 0 END) AS originations_monthly_rolling,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling') AS origination_count_monthly_rolling,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor'
+                   THEN curr_principal ELSE 0 END) AS originations_monitor,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor') AS origination_count_monitor,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype LIKE 'standard%'
+                   THEN curr_principal ELSE 0 END) AS originations_standard,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype LIKE 'standard%') AS origination_count_standard,
           CAST(0 AS FLOAT64) AS originations_secondary,
           CAST(0 AS INT64) AS origination_count_secondary,
 
-          -- AOV / metrics per term
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m' THEN curr_bv END) AS aov_12m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m' THEN curr_bv END) AS aov_24m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m' THEN curr_bv END) AS aov_36m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling' THEN curr_bv END) AS aov_mr,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor' THEN curr_bv END) AS aov_mon,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m' THEN curr_monthly_payment END) AS mp_12m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m' THEN curr_monthly_payment END) AS mp_24m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m' THEN curr_monthly_payment END) AS mp_36m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling' THEN curr_monthly_payment END) AS mp_mr,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor' THEN curr_monthly_payment END) AS mp_mon,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m' THEN curr_rv END) AS rv_12m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m' THEN curr_rv END) AS rv_24m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m' THEN curr_rv END) AS rv_36m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling' THEN curr_rv END) AS rv_mr,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor' THEN curr_rv END) AS rv_mon,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m' THEN curr_yield END) AS yield_12m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m' THEN curr_yield END) AS yield_24m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m' THEN curr_yield END) AS yield_36m,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling' THEN curr_yield END) AS yield_mr,
-          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor' THEN curr_yield END) AS yield_mon,
+          -- AOV / metrics per term (at principal_net_total_due, matching bridge)
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m' THEN curr_principal END) AS aov_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m' THEN curr_principal END) AS aov_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m' THEN curr_principal END) AS aov_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling' THEN curr_principal END) AS aov_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor' THEN curr_principal END) AS aov_mon,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m' THEN curr_monthly_payment END) AS mp_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m' THEN curr_monthly_payment END) AS mp_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m' THEN curr_monthly_payment END) AS mp_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling' THEN curr_monthly_payment END) AS mp_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor' THEN curr_monthly_payment END) AS mp_mon,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m' THEN curr_rv END) AS rv_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m' THEN curr_rv END) AS rv_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m' THEN curr_rv END) AS rv_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling' THEN curr_rv END) AS rv_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor' THEN curr_rv END) AS rv_mon,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m' THEN curr_yield END) AS yield_12m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m' THEN curr_yield END) AS yield_24m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m' THEN curr_yield END) AS yield_36m,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling' THEN curr_yield END) AS yield_mr,
+          AVG(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor' THEN curr_yield END) AS yield_mon,
 
           -- Amortisation: continuing, eligible, BBL decreased
           SUM(CASE WHEN prev_agreement IS NOT NULL AND prev_settled IS NULL AND curr_settled IS NULL
