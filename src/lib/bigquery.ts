@@ -45,7 +45,7 @@ const BRIDGE_CATEGORY_CASE = `
       THEN 'Origination - Eligible'
     WHEN d1.agreement_number IS NULL AND d2.agreement_started_date >= @date1 AND d2.settled_date IS NULL AND d2.advance_rate = 0 AND d2.for_business = TRUE
       THEN 'Ineligible Origination - SME'
-    WHEN d1.agreement_number IS NULL AND d2.agreement_started_date >= @date1 AND d2.settled_date IS NULL AND d2.advance_rate = 0 AND (d2.for_business = FALSE OR d2.for_business IS NULL) AND d2.non_enrolment_exclusion_flag = 1
+    WHEN d1.agreement_number IS NULL AND d2.agreement_started_date >= @date1 AND d2.settled_date IS NULL AND d2.advance_rate = 0 AND (d2.for_business = FALSE OR d2.for_business IS NULL) AND d2.non_enrolment_exclusion_flag = 0
       THEN 'Ineligible Origination - Non-SME Mandatory Enrolment'
     WHEN d1.agreement_number IS NULL AND d2.agreement_started_date >= @date1 AND d2.settled_date IS NULL AND d2.advance_rate = 0
       THEN 'Ineligible Origination - Other'
@@ -318,7 +318,7 @@ export async function queryBridge(date1: string, date2: string): Promise<BridgeR
     FROM combined WHERE bridge_category = 'Ineligible Origination - SME'
     UNION ALL
     SELECT 9, '    Other Ineligible', NULL, NULL, -ROUND(SUM(principal), 2), COUNT(*), NULL
-    FROM combined WHERE bridge_category = 'Ineligible Origination - Other'
+    FROM combined WHERE bridge_category IN ('Ineligible Origination - Other', 'Ineligible Origination - Non-SME Mandatory Enrolment')
     UNION ALL
     SELECT 10, '    Non-SME Mandatory Enrolment', NULL, NULL, -ROUND(SUM(principal), 2), COUNT(*), NULL
     FROM combined WHERE bridge_category = 'Ineligible Origination - Non-SME Mandatory Enrolment'
@@ -615,7 +615,7 @@ function getBucketFilter(sort: number): string {
     case 6:  return "bridge_category = 'Origination - Eligible'";
     case 7:  return "bridge_category IN ('Ineligible Origination - SME', 'Ineligible Origination - Other', 'Ineligible Origination - Non-SME Mandatory Enrolment')";
     case 8:  return "bridge_category = 'Ineligible Origination - SME'";
-    case 9:  return "bridge_category = 'Ineligible Origination - Other'";
+    case 9:  return "bridge_category IN ('Ineligible Origination - Other', 'Ineligible Origination - Non-SME Mandatory Enrolment')";
     case 10: return "bridge_category = 'Ineligible Origination - Non-SME Mandatory Enrolment'";
     case 11: return "bridge_category IN ('Cure', 'Cure - Settled Date Removal')";
     case 12: return "bridge_category = 'Cure - Settled Date Removal'";
