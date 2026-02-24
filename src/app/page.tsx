@@ -18,7 +18,7 @@ import { useFetch } from "@/hooks/useFetch";
 export default function DashboardPage() {
   const { entity, entityLabel } = useEntity();
   const { data, isLoading, error, refetch } = useFetch<CovenantSnapshot[]>(
-    "/api/covenants?days=20"
+    "/api/covenants?days=90"
   );
   const [drilldownCovenant, setDrilldownCovenant] = useState<string | null>(null);
   const [drilldownKPI, setDrilldownKPI] = useState<KPICardData | null>(null);

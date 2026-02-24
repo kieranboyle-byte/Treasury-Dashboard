@@ -13,7 +13,7 @@ import { useFetch } from "@/hooks/useFetch";
 export default function TrendsPage() {
   const { entity, entityLabel } = useEntity();
   const { data, isLoading, error, refetch } = useFetch<CovenantSnapshot[]>(
-    "/api/covenants?days=20"
+    "/api/covenants?days=90"
   );
 
   const chronological = useMemo(() => (data ? [...data].reverse() : []), [data]);
