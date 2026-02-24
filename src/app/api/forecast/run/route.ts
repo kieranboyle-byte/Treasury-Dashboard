@@ -4,11 +4,10 @@ import { getCached, setCache, invalidateCache, CACHE_HEADERS } from "@/lib/cache
 import { withRetry } from "@/lib/retry";
 import { ForecastRunResponse, ReforecastVarianceRow } from "@/types";
 
-// Short TTL ensures new Quilam actuals are picked up promptly.
-// The inner forecastStore in forecast.ts handles deduplication, so re-fetching
-// from BQ is cheap when the underlying data hasn't changed — it only retrains
-// when the latest training or actuals date advances.
-const TTL_MS = 5 * 60 * 1000; // 5 minutes
+// Quilam snapshot lands once daily (overnight), so cache for 24 hours.
+// The reforecast button calls invalidateCache() before re-running, so
+// users can still force a fresh run after a new snapshot lands.
+const TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 function buildReforecastVariance(
   oldForecast: { date: string; p50: number }[],
