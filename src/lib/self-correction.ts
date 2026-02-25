@@ -394,7 +394,8 @@ export function buildForecastAccuracy(
  * Returns the computed corrections (for immediate use in the current forecast).
  */
 export function runSelfCorrection(
-  actuals: DailyDecompositionRow[]
+  actuals: DailyDecompositionRow[],
+  quilamActuals?: { date: string; bbl: number }[]
 ): {
   corrections: BiasCorrection[];
   componentRatios: ComponentRatioCorrection[];
@@ -414,9 +415,17 @@ export function runSelfCorrection(
   }
 
   // Build forecast accuracy data (always, even if no errors)
+  // Prefer Quilam BBL actuals (borrowing base limit) over Honeybear bbl_total
+  // (outstanding_principal_net) — the latter is ~£12M higher.
   const actualBbls = new Map<string, number>();
-  for (const a of actuals) {
-    if (a.bbl_total != null) actualBbls.set(a.snapshot_date, a.bbl_total);
+  if (quilamActuals && quilamActuals.length > 0) {
+    for (const q of quilamActuals) {
+      actualBbls.set(q.date, q.bbl);
+    }
+  } else {
+    for (const a of actuals) {
+      if (a.bbl_total != null) actualBbls.set(a.snapshot_date, a.bbl_total);
+    }
   }
   const forecastAccuracy = buildForecastAccuracy(snapshot, actuals, actualBbls);
 

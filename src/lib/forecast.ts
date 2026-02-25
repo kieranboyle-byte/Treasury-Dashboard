@@ -1823,7 +1823,7 @@ export function generateForecast(
     totalObservations: number;
   };
   try {
-    selfCorrectionResult = runSelfCorrection(sorted);
+    selfCorrectionResult = runSelfCorrection(sorted, quilamActuals);
   } catch {
     selfCorrectionResult = {
       corrections: [],
