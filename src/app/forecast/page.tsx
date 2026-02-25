@@ -130,7 +130,7 @@ function ModelSummaryPanel({ forecast, backtest }: { forecast: ForecastRunRespon
 export default function ForecastPage() {
   const { entity, entityLabel } = useEntity();
   const { data, isLoading, error, refetch, mutate } = useFetch<ForecastRunResponse>(
-    "/api/forecast/run?horizon=150"
+    "/api/forecast/run?horizon=180"
   );
   const [previousForecast, setPreviousForecast] = useState<ForecastPoint[] | undefined>(undefined);
   const [reforecastVariance, setReforecastVariance] = useState<ReforecastVarianceRow[] | undefined>(undefined);
@@ -150,7 +150,7 @@ export default function ForecastPage() {
 
     setIsReforecasting(true);
     try {
-      const res = await fetch("/api/forecast/run?horizon=150&reforecast=true", {
+      const res = await fetch("/api/forecast/run?horizon=180&reforecast=true", {
         signal: controller.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

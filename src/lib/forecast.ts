@@ -1204,12 +1204,13 @@ export function runMonteCarlo(
     const rawMult = baseMonthMult > 0.01
       ? (monthlySeasonality[month] ?? 1.0) / baseMonthMult
       : 1.0;
-    // Dampen toward 1.0 — with limited Quilam data, don't fully trust
-    // Honeybear's seasonal pattern (different portfolio, different customers).
-    // quilamWeight controls how much Honeybear shape we apply:
-    //   1 month of data: 35% Honeybear shape, 65% flat
-    //   3+ months: would increase but we'd recompute from Quilam directly
-    const quilamWeight = 0.35;
+    // Apply Honeybear's seasonal shape relative to the Quilam data month.
+    // Quilam per-DOW averages already reflect the data month's absolute level
+    // (growth + seasonality baked in), so we apply the relative seasonal
+    // adjustment at high weight to avoid over-projecting strong months into
+    // weak ones.  A 20% flat buffer accounts for Quilam vs Honeybear
+    // portfolio differences.
+    const quilamWeight = 0.80;
     return (1 - quilamWeight) + quilamWeight * rawMult;
   }
 
@@ -1799,7 +1800,7 @@ export function runMonteCarlo(
  */
 export function generateForecast(
   trainingData: DailyDecompositionRow[],
-  horizon: number = 150,
+  horizon: number = 180,
   numPaths: number = 10000,
   alpha: number = 0.02,
   quilamActuals?: { date: string; bbl: number }[],
