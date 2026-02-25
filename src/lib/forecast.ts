@@ -1800,7 +1800,7 @@ export function runMonteCarlo(
  */
 export function generateForecast(
   trainingData: DailyDecompositionRow[],
-  horizon: number = 180,
+  horizon: number = 210,
   numPaths: number = 10000,
   alpha: number = 0.02,
   quilamActuals?: { date: string; bbl: number }[],

@@ -39,10 +39,10 @@ function buildReforecastVariance(
 
 export async function GET(request: NextRequest) {
   const parsed = parseInt(
-    request.nextUrl.searchParams.get("horizon") ?? "180",
+    request.nextUrl.searchParams.get("horizon") ?? "210",
     10
   );
-  const horizon = Number.isNaN(parsed) ? 180 : parsed;
+  const horizon = Number.isNaN(parsed) ? 210 : parsed;
   const clampedHorizon = Math.min(Math.max(horizon, 1), 365);
   const reforecast = request.nextUrl.searchParams.get("reforecast") === "true";
   const cacheKey = `fc-run:${clampedHorizon}`;
