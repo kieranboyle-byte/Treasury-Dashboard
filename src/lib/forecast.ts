@@ -1454,11 +1454,12 @@ export function runMonteCarlo(
     const totalCancCount = cancCnt12m + cancCnt24m + cancCnt36m + cancCntMr + cancCntMon;
 
     // Per-term default counts (net of cures — can be negative when cures > new defaults)
-    const defCnt12m = Math.round((countsByDow.default_12m[fDow] ?? 0) * fMonthMult);
-    const defCnt24m = Math.round((countsByDow.default_24m[fDow] ?? 0) * fMonthMult);
-    const defCnt36m = Math.round((countsByDow.default_36m[fDow] ?? 0) * fMonthMult);
-    const defCntMr = Math.round((countsByDow.default_monthly_rolling[fDow] ?? 0) * fMonthMult);
-    const defCntMon = Math.round((countsByDow.default_monitor[fDow] ?? 0) * fMonthMult);
+    // Defaults are delinquency-driven, not seasonal — scale with book size only.
+    const defCnt12m = Math.round((countsByDow.default_12m[fDow] ?? 0) * bookGrowth);
+    const defCnt24m = Math.round((countsByDow.default_24m[fDow] ?? 0) * bookGrowth);
+    const defCnt36m = Math.round((countsByDow.default_36m[fDow] ?? 0) * bookGrowth);
+    const defCntMr = Math.round((countsByDow.default_monthly_rolling[fDow] ?? 0) * bookGrowth);
+    const defCntMon = Math.round((countsByDow.default_monitor[fDow] ?? 0) * bookGrowth);
     const totalDefCount = defCnt12m + defCnt24m + defCnt36m + defCntMr + defCntMon;
 
     // Component GBP totals: originations grow with business (growthMult),
@@ -1480,10 +1481,11 @@ export function runMonteCarlo(
     const dZ = boxMullerNormal(componentRand);
 
     const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow] ?? 0) * fMonthMult * bookGrowth * growthMult * origRatio * Math.exp(oCV * oZ - 0.5 * oCV * oCV));
-    const totalAmortGbp = Math.max(0, Math.abs((observedAmortByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * amortRatio * Math.exp(aCV * aZ - 0.5 * aCV * aCV));
+    // Amortisation: contractual repayment, scales with book size only (not seasonal).
+    const totalAmortGbp = Math.max(0, Math.abs((observedAmortByDow[fDow] ?? 0) * bookGrowth) * amortRatio * Math.exp(aCV * aZ - 0.5 * aCV * aCV));
     const totalCancGbp = Math.max(0, Math.abs((observedCancByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * cancRatio * Math.exp(cCV * cZ - 0.5 * cCV * cCV));
-    // Defaults: additive noise (can be negative when cures > new defaults)
-    const totalDefGbp = (observedDefByDow[fDow] ?? 0) * fMonthMult * bookGrowth * defRatio + (componentCV.defStd[fDow] ?? 0) * dZ;
+    // Defaults: delinquency-driven, scales with book size only (not seasonal).
+    const totalDefGbp = (observedDefByDow[fDow] ?? 0) * bookGrowth * defRatio + (componentCV.defStd[fDow] ?? 0) * dZ;
 
     const origAov = totalOrigCount > 0 ? totalOrigGbp / totalOrigCount : 0;
 
