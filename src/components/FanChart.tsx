@@ -587,6 +587,9 @@ export default function FanChart({
                 <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Canc (F)</th>
                 <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Canc (A)</th>
                 <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">&Delta;</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">BBL (F)</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">BBL (A)</th>
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">&Delta;</th>
               </tr>
             </thead>
             <tbody>
@@ -595,6 +598,7 @@ export default function FanChart({
                 const amortDelta = row.actual.amortisation - row.predicted.amortisation;
                 const defDelta = row.actual.defaults - row.predicted.defaults;
                 const cancDelta = row.actual.cancellations - row.predicted.cancellations;
+                const bblDelta = row.actual.bbl - row.predicted.bbl;
                 return (
                   <tr key={row.date} className="border-b border-slate-800">
                     <td className="px-4 py-2 text-slate-300 tabular-nums whitespace-nowrap">
@@ -635,6 +639,15 @@ export default function FanChart({
                     </td>
                     <td className={`px-4 py-2 text-right tabular-nums ${cancDelta >= 0 ? "text-green-400" : "text-red-400"}`}>
                       {formatCurrencyCompact(cancDelta)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-400 text-right tabular-nums">
+                      {formatCurrencyCompact(row.predicted.bbl)}
+                    </td>
+                    <td className="px-4 py-2 text-slate-100 text-right tabular-nums">
+                      {formatCurrencyCompact(row.actual.bbl)}
+                    </td>
+                    <td className={`px-4 py-2 text-right tabular-nums ${bblDelta >= 0 ? "text-green-400" : "text-red-400"}`}>
+                      {formatCurrencyCompact(bblDelta)}
                     </td>
                   </tr>
                 );
