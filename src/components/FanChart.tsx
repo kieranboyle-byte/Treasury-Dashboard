@@ -197,6 +197,10 @@ export default function FanChart({
     fcastDays: number;
     // Whether this is a partial month (has both actuals and forecast)
     isPartialMonth: boolean;
+    // Month-end BBL (P50 from forecast at last day of month)
+    bbl: number | null;
+    // For partial months: actual BBL at end of actuals period
+    actualBbl: number | null;
   }
   const monthlyForecast = useMemo<MonthlyRow[]>(() => {
     if (!dailyDriverPredictions || dailyDriverPredictions.length === 0) return [];
@@ -206,6 +210,20 @@ export default function FanChart({
     const forecastMonths = new Set<string>();
     for (const d of dailyDriverPredictions) {
       forecastMonths.add(d.date.slice(0, 7));
+    }
+
+    // Build month-end P50 map from forecast points (last date per month)
+    const monthEndP50 = new Map<string, number>();
+    for (const fp of forecast) {
+      const ym = fp.date.slice(0, 7);
+      monthEndP50.set(ym, fp.p50); // last write wins → last date in month
+    }
+
+    // Build actual BBL map (last actual BBL per month from actual prop)
+    const monthEndActualBbl = new Map<string, number>();
+    for (const a of actual) {
+      const ym = a.date.slice(0, 7);
+      monthEndActualBbl.set(ym, a.bbl);
     }
 
     const buckets = new Map<string, MonthlyRow>();
@@ -221,6 +239,8 @@ export default function FanChart({
         fcastOrigGbp: 0, fcastOrigCount: 0, fcastAmortGbp: 0,
         fcastCancGbp: 0, fcastCancCount: 0, fcastDefGbp: 0, fcastDefCount: 0, fcastDays: 0,
         isPartialMonth: false,
+        bbl: null,
+        actualBbl: null,
       };
     };
 
@@ -257,7 +277,7 @@ export default function FanChart({
       b.fcastDays += 1;
     }
 
-    // 3. Compute totals and mark partial months
+    // 3. Compute totals, mark partial months, attach BBL
     for (const b of buckets.values()) {
       b.origGbp = b.actualOrigGbp + b.fcastOrigGbp;
       b.origCount = b.actualOrigCount + b.fcastOrigCount;
@@ -267,10 +287,12 @@ export default function FanChart({
       b.defGbp = b.actualDefGbp + b.fcastDefGbp;
       b.defCount = b.actualDefCount + b.fcastDefCount;
       b.isPartialMonth = b.actualDays > 0 && b.fcastDays > 0;
+      b.bbl = monthEndP50.get(b.month) ?? null;
+      b.actualBbl = monthEndActualBbl.get(b.month) ?? null;
     }
 
     return Array.from(buckets.values()).sort((a, b) => a.month.localeCompare(b.month));
-  }, [dailyDriverPredictions, trainingData]);
+  }, [dailyDriverPredictions, trainingData, forecast, actual]);
 
   const { data, tickDates, yAxisMin } = useMemo(() => {
     const actualMap = new Map(actual.map((a) => [a.date, a.bbl]));
@@ -797,6 +819,7 @@ export default function FanChart({
                 <th className="text-xs text-orange-400 uppercase px-4 py-3 text-right font-semibold">Canc #</th>
                 <th className="text-xs text-purple-400 uppercase px-4 py-3 text-right font-semibold">(-) Def &pound;</th>
                 <th className="text-xs text-purple-400 uppercase px-4 py-3 text-right font-semibold">Def #</th>
+                <th className="text-xs text-amber-400 uppercase px-4 py-3 text-right font-semibold">BBL (P50)</th>
               </tr>
             </thead>
             <tbody>
@@ -832,6 +855,9 @@ export default function FanChart({
                         <td className="px-4 py-1.5 text-purple-300/70 text-right tabular-nums text-xs">
                           {Math.round(row.actualDefCount).toLocaleString()}
                         </td>
+                        <td className="px-4 py-1.5 text-slate-500 text-right tabular-nums text-xs">
+                          {row.actualBbl != null ? formatCurrencyCompact(row.actualBbl) : "—"}
+                        </td>
                       </tr>
                       {/* Forecast sub-row */}
                       <tr className="border-b border-slate-800/50">
@@ -858,6 +884,9 @@ export default function FanChart({
                         </td>
                         <td className="px-4 py-1.5 text-purple-300/70 text-right tabular-nums text-xs">
                           {Math.round(row.fcastDefCount).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-1.5 text-slate-500 text-right tabular-nums text-xs">
+                          —
                         </td>
                       </tr>
                       {/* Total row (bold) */}
@@ -886,6 +915,9 @@ export default function FanChart({
                         </td>
                         <td className="px-4 py-2 text-purple-300 text-right tabular-nums font-semibold">
                           {Math.round(row.defCount).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-2 text-amber-400 text-right tabular-nums font-semibold">
+                          {row.bbl != null ? formatCurrencyCompact(row.bbl) : "—"}
                         </td>
                       </tr>
                     </React.Fragment>
@@ -917,6 +949,9 @@ export default function FanChart({
                     </td>
                     <td className="px-4 py-2 text-purple-300 text-right tabular-nums">
                       {Math.round(row.defCount).toLocaleString()}
+                    </td>
+                    <td className="px-4 py-2 text-amber-400 text-right tabular-nums">
+                      {row.bbl != null ? formatCurrencyCompact(row.bbl) : "—"}
                     </td>
                   </tr>
                 );
