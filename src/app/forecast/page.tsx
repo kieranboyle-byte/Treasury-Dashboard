@@ -259,6 +259,7 @@ export default function ForecastPage() {
         components={forecast.components}
         forecastAccuracy={forecast.forecastAccuracy}
         dailyDriverPredictions={forecast.dailyDriverPredictions}
+        trainingData={data.trainingData}
       />
 
       <ForecastKPIGrid forecast={forecast} backtest={backtest} />

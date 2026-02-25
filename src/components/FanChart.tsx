@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback } from "react";
 import {
   ComposedChart,
   Line,
@@ -11,7 +11,7 @@ import {
   ResponsiveContainer,
   Legend,
 } from "recharts";
-import type { ForecastPoint, ComponentForecast, ForecastAccuracyRow, DailyDriverPrediction } from "@/types";
+import type { ForecastPoint, ComponentForecast, ForecastAccuracyRow, DailyDriverPrediction, DailyDecompositionRow } from "@/types";
 import { formatCurrencyAxis, formatCurrencyCompact, formatDisplayDate } from "@/lib/formatters";
 
 /** Compact currency with 2dp: £83.12M / £226.45k */
@@ -30,6 +30,7 @@ interface FanChartProps {
   components?: ComponentForecast[];
   forecastAccuracy?: ForecastAccuracyRow[];
   dailyDriverPredictions?: DailyDriverPrediction[];
+  trainingData?: DailyDecompositionRow[];
 }
 
 interface ChartRow {
@@ -141,6 +142,7 @@ export default function FanChart({
   components,
   forecastAccuracy,
   dailyDriverPredictions,
+  trainingData,
 }: FanChartProps) {
   const hasPrevious = previousForecast && previousForecast.length > 0;
   const lastActualDate =
@@ -163,10 +165,11 @@ export default function FanChart({
     return buildBaseCase(forecast, components, startBBL, adj);
   }, [showBaseCase, components, forecast, startBBL, adj]);
 
-  // Monthly aggregation of component forecasts + actuals
+  // Monthly aggregation of component forecasts + actuals from training data
   interface MonthlyRow {
     month: string; // "YYYY-MM"
     label: string; // "Mar 2026"
+    // Totals (actual + forecast combined for the month)
     origGbp: number;
     origCount: number;
     amortGbp: number;
@@ -174,54 +177,100 @@ export default function FanChart({
     cancCount: number;
     defGbp: number;
     defCount: number;
-    // Actuals (from forecastAccuracy — null if no actuals for this month)
-    actualOrigGbp: number | null;
-    actualAmortGbp: number | null;
-    actualCancGbp: number | null;
-    actualDefGbp: number | null;
-    actualDays: number; // how many days of actuals in this month
+    // Actuals portion (from training data)
+    actualOrigGbp: number;
+    actualOrigCount: number;
+    actualAmortGbp: number;
+    actualCancGbp: number;
+    actualCancCount: number;
+    actualDefGbp: number;
+    actualDefCount: number;
+    actualDays: number;
+    // Forecast portion (from dailyDriverPredictions)
+    fcastOrigGbp: number;
+    fcastOrigCount: number;
+    fcastAmortGbp: number;
+    fcastCancGbp: number;
+    fcastCancCount: number;
+    fcastDefGbp: number;
+    fcastDefCount: number;
+    fcastDays: number;
+    // Whether this is a partial month (has both actuals and forecast)
+    isPartialMonth: boolean;
   }
   const monthlyForecast = useMemo<MonthlyRow[]>(() => {
     if (!dailyDriverPredictions || dailyDriverPredictions.length === 0) return [];
-    const buckets = new Map<string, MonthlyRow>();
     const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+    // Collect which months are in forecast
+    const forecastMonths = new Set<string>();
     for (const d of dailyDriverPredictions) {
-      const ym = d.date.slice(0, 7);
-      if (!buckets.has(ym)) {
-        const [y, m] = ym.split("-").map(Number);
-        buckets.set(ym, {
-          month: ym,
-          label: `${monthNames[m - 1]} ${y}`,
-          origGbp: 0, origCount: 0, amortGbp: 0,
-          cancGbp: 0, cancCount: 0, defGbp: 0, defCount: 0,
-          actualOrigGbp: null, actualAmortGbp: null,
-          actualCancGbp: null, actualDefGbp: null, actualDays: 0,
-        });
-      }
-      const b = buckets.get(ym)!;
-      b.origGbp += d.originations;
-      b.origCount += d.origination_count;
-      b.amortGbp += d.amortisation;
-      b.cancGbp += d.cancellations;
-      b.cancCount += d.cancellation_count;
-      b.defGbp += d.defaults;
-      b.defCount += d.default_count;
+      forecastMonths.add(d.date.slice(0, 7));
     }
-    // Overlay actuals from forecastAccuracy where available
-    if (forecastAccuracy && forecastAccuracy.length > 0) {
-      for (const row of forecastAccuracy) {
-        const ym = row.date.slice(0, 7);
-        const b = buckets.get(ym);
-        if (!b) continue;
-        b.actualOrigGbp = (b.actualOrigGbp ?? 0) + row.actual.originations;
-        b.actualAmortGbp = (b.actualAmortGbp ?? 0) + row.actual.amortisation;
-        b.actualCancGbp = (b.actualCancGbp ?? 0) + row.actual.cancellations;
-        b.actualDefGbp = (b.actualDefGbp ?? 0) + row.actual.defaults;
+
+    const buckets = new Map<string, MonthlyRow>();
+    const makeRow = (ym: string): MonthlyRow => {
+      const [y, m] = ym.split("-").map(Number);
+      return {
+        month: ym,
+        label: `${monthNames[m - 1]} ${y}`,
+        origGbp: 0, origCount: 0, amortGbp: 0,
+        cancGbp: 0, cancCount: 0, defGbp: 0, defCount: 0,
+        actualOrigGbp: 0, actualOrigCount: 0, actualAmortGbp: 0,
+        actualCancGbp: 0, actualCancCount: 0, actualDefGbp: 0, actualDefCount: 0, actualDays: 0,
+        fcastOrigGbp: 0, fcastOrigCount: 0, fcastAmortGbp: 0,
+        fcastCancGbp: 0, fcastCancCount: 0, fcastDefGbp: 0, fcastDefCount: 0, fcastDays: 0,
+        isPartialMonth: false,
+      };
+    };
+
+    // 1. Aggregate training data actuals — only for months that have forecast data
+    if (trainingData && trainingData.length > 0) {
+      for (const td of trainingData) {
+        const ym = td.snapshot_date.slice(0, 7);
+        if (!forecastMonths.has(ym)) continue; // only include months that also have forecast
+        if (!buckets.has(ym)) buckets.set(ym, makeRow(ym));
+        const b = buckets.get(ym)!;
+        b.actualOrigGbp += td.originations;
+        b.actualOrigCount += td.origination_count;
+        b.actualAmortGbp += td.amortisation;
+        b.actualCancGbp += td.cancellations;
+        b.actualCancCount += td.cancellation_count;
+        b.actualDefGbp += td.defaults;
+        b.actualDefCount += td.default_count;
         b.actualDays += 1;
       }
     }
+
+    // 2. Aggregate forecast data
+    for (const d of dailyDriverPredictions) {
+      const ym = d.date.slice(0, 7);
+      if (!buckets.has(ym)) buckets.set(ym, makeRow(ym));
+      const b = buckets.get(ym)!;
+      b.fcastOrigGbp += d.originations;
+      b.fcastOrigCount += d.origination_count;
+      b.fcastAmortGbp += d.amortisation;
+      b.fcastCancGbp += d.cancellations;
+      b.fcastCancCount += d.cancellation_count;
+      b.fcastDefGbp += d.defaults;
+      b.fcastDefCount += d.default_count;
+      b.fcastDays += 1;
+    }
+
+    // 3. Compute totals and mark partial months
+    for (const b of buckets.values()) {
+      b.origGbp = b.actualOrigGbp + b.fcastOrigGbp;
+      b.origCount = b.actualOrigCount + b.fcastOrigCount;
+      b.amortGbp = b.actualAmortGbp + b.fcastAmortGbp;
+      b.cancGbp = b.actualCancGbp + b.fcastCancGbp;
+      b.cancCount = b.actualCancCount + b.fcastCancCount;
+      b.defGbp = b.actualDefGbp + b.fcastDefGbp;
+      b.defCount = b.actualDefCount + b.fcastDefCount;
+      b.isPartialMonth = b.actualDays > 0 && b.fcastDays > 0;
+    }
+
     return Array.from(buckets.values()).sort((a, b) => a.month.localeCompare(b.month));
-  }, [dailyDriverPredictions, forecastAccuracy]);
+  }, [dailyDriverPredictions, trainingData]);
 
   const { data, tickDates, yAxisMin } = useMemo(() => {
     const actualMap = new Map(actual.map((a) => [a.date, a.bbl]));
@@ -732,87 +781,150 @@ export default function FanChart({
       )}
 
       {/* Monthly Component Forecast */}
-      {showMonthlyForecast && monthlyForecast.length > 0 && (() => {
-        const hasActuals = monthlyForecast.some((r) => r.actualDays > 0);
-        return (
-          <div className="bg-slate-900 border border-slate-700 rounded-lg overflow-x-auto">
-            <p className="text-xs text-slate-400 font-semibold uppercase px-4 pt-3 mb-2">
-              Monthly Component Forecast{hasActuals ? " — F = Forecast, A = Actual" : ""}
-            </p>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-700">
-                  <th className="text-xs text-slate-400 uppercase px-4 py-3 text-left font-semibold">Month</th>
-                  <th className="text-xs text-green-400 uppercase px-4 py-3 text-right font-semibold">Orig &pound; (F)</th>
-                  {hasActuals && <th className="text-xs text-green-300 uppercase px-4 py-3 text-right font-semibold">Orig &pound; (A)</th>}
-                  <th className="text-xs text-green-400 uppercase px-4 py-3 text-right font-semibold">Orig #</th>
-                  <th className="text-xs text-red-400 uppercase px-4 py-3 text-right font-semibold">Amort &pound; (F)</th>
-                  {hasActuals && <th className="text-xs text-red-300 uppercase px-4 py-3 text-right font-semibold">Amort &pound; (A)</th>}
-                  <th className="text-xs text-orange-400 uppercase px-4 py-3 text-right font-semibold">Canc &pound; (F)</th>
-                  {hasActuals && <th className="text-xs text-orange-300 uppercase px-4 py-3 text-right font-semibold">Canc &pound; (A)</th>}
-                  <th className="text-xs text-orange-400 uppercase px-4 py-3 text-right font-semibold">Canc #</th>
-                  <th className="text-xs text-purple-400 uppercase px-4 py-3 text-right font-semibold">Def &pound; (F)</th>
-                  {hasActuals && <th className="text-xs text-purple-300 uppercase px-4 py-3 text-right font-semibold">Def &pound; (A)</th>}
-                  <th className="text-xs text-purple-400 uppercase px-4 py-3 text-right font-semibold">Def #</th>
-                </tr>
-              </thead>
-              <tbody>
-                {monthlyForecast.map((row) => (
+      {showMonthlyForecast && monthlyForecast.length > 0 && (
+        <div className="bg-slate-900 border border-slate-700 rounded-lg overflow-x-auto">
+          <p className="text-xs text-slate-400 font-semibold uppercase px-4 pt-3 mb-2">
+            Monthly Component Forecast
+          </p>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-700">
+                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-left font-semibold">Month</th>
+                <th className="text-xs text-green-400 uppercase px-4 py-3 text-right font-semibold">(+) Orig &pound;</th>
+                <th className="text-xs text-green-400 uppercase px-4 py-3 text-right font-semibold">Orig #</th>
+                <th className="text-xs text-red-400 uppercase px-4 py-3 text-right font-semibold">(-) Amort &pound;</th>
+                <th className="text-xs text-orange-400 uppercase px-4 py-3 text-right font-semibold">(-) Canc &pound;</th>
+                <th className="text-xs text-orange-400 uppercase px-4 py-3 text-right font-semibold">Canc #</th>
+                <th className="text-xs text-purple-400 uppercase px-4 py-3 text-right font-semibold">(-) Def &pound;</th>
+                <th className="text-xs text-purple-400 uppercase px-4 py-3 text-right font-semibold">Def #</th>
+              </tr>
+            </thead>
+            <tbody>
+              {monthlyForecast.map((row) => {
+                // For partial months, render 3 sub-rows: Actual, Forecast, Total
+                if (row.isPartialMonth) {
+                  return (
+                    <React.Fragment key={row.month}>
+                      {/* Actual sub-row */}
+                      <tr className="border-b border-slate-800/50">
+                        <td className="px-4 py-1.5 text-slate-400 tabular-nums whitespace-nowrap text-xs pl-6">
+                          {row.label}
+                          <span className="ml-1 text-[10px] text-blue-400">Actual ({row.actualDays}d)</span>
+                        </td>
+                        <td className="px-4 py-1.5 text-green-300/70 text-right tabular-nums text-xs">
+                          {formatCurrencyCompact(row.actualOrigGbp)}
+                        </td>
+                        <td className="px-4 py-1.5 text-green-300/70 text-right tabular-nums text-xs">
+                          {Math.round(row.actualOrigCount).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-1.5 text-red-300/70 text-right tabular-nums text-xs">
+                          {formatCurrencyCompact(row.actualAmortGbp)}
+                        </td>
+                        <td className="px-4 py-1.5 text-orange-300/70 text-right tabular-nums text-xs">
+                          {formatCurrencyCompact(row.actualCancGbp)}
+                        </td>
+                        <td className="px-4 py-1.5 text-orange-300/70 text-right tabular-nums text-xs">
+                          {Math.round(row.actualCancCount).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-1.5 text-purple-300/70 text-right tabular-nums text-xs">
+                          {formatCurrencyCompact(row.actualDefGbp)}
+                        </td>
+                        <td className="px-4 py-1.5 text-purple-300/70 text-right tabular-nums text-xs">
+                          {Math.round(row.actualDefCount).toLocaleString()}
+                        </td>
+                      </tr>
+                      {/* Forecast sub-row */}
+                      <tr className="border-b border-slate-800/50">
+                        <td className="px-4 py-1.5 text-slate-400 tabular-nums whitespace-nowrap text-xs pl-6">
+                          <span className="ml-1 text-[10px] text-amber-400">Forecast ({row.fcastDays}d)</span>
+                        </td>
+                        <td className="px-4 py-1.5 text-green-300/70 text-right tabular-nums text-xs">
+                          {formatCurrencyCompact(row.fcastOrigGbp)}
+                        </td>
+                        <td className="px-4 py-1.5 text-green-300/70 text-right tabular-nums text-xs">
+                          {Math.round(row.fcastOrigCount).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-1.5 text-red-300/70 text-right tabular-nums text-xs">
+                          {formatCurrencyCompact(row.fcastAmortGbp)}
+                        </td>
+                        <td className="px-4 py-1.5 text-orange-300/70 text-right tabular-nums text-xs">
+                          {formatCurrencyCompact(row.fcastCancGbp)}
+                        </td>
+                        <td className="px-4 py-1.5 text-orange-300/70 text-right tabular-nums text-xs">
+                          {Math.round(row.fcastCancCount).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-1.5 text-purple-300/70 text-right tabular-nums text-xs">
+                          {formatCurrencyCompact(row.fcastDefGbp)}
+                        </td>
+                        <td className="px-4 py-1.5 text-purple-300/70 text-right tabular-nums text-xs">
+                          {Math.round(row.fcastDefCount).toLocaleString()}
+                        </td>
+                      </tr>
+                      {/* Total row (bold) */}
+                      <tr className="border-b border-slate-700 bg-slate-800/30">
+                        <td className="px-4 py-2 text-white tabular-nums whitespace-nowrap font-semibold">
+                          {row.label}
+                          <span className="ml-1 text-[10px] text-slate-400">Total ({row.actualDays + row.fcastDays}d)</span>
+                        </td>
+                        <td className="px-4 py-2 text-green-400 text-right tabular-nums font-semibold">
+                          {formatCurrencyCompact(row.origGbp)}
+                        </td>
+                        <td className="px-4 py-2 text-green-300 text-right tabular-nums font-semibold">
+                          {Math.round(row.origCount).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-2 text-red-400 text-right tabular-nums font-semibold">
+                          {formatCurrencyCompact(row.amortGbp)}
+                        </td>
+                        <td className="px-4 py-2 text-orange-400 text-right tabular-nums font-semibold">
+                          {formatCurrencyCompact(row.cancGbp)}
+                        </td>
+                        <td className="px-4 py-2 text-orange-300 text-right tabular-nums font-semibold">
+                          {Math.round(row.cancCount).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-2 text-purple-400 text-right tabular-nums font-semibold">
+                          {formatCurrencyCompact(row.defGbp)}
+                        </td>
+                        <td className="px-4 py-2 text-purple-300 text-right tabular-nums font-semibold">
+                          {Math.round(row.defCount).toLocaleString()}
+                        </td>
+                      </tr>
+                    </React.Fragment>
+                  );
+                }
+                // Full forecast month — single row
+                return (
                   <tr key={row.month} className="border-b border-slate-800">
                     <td className="px-4 py-2 text-slate-300 tabular-nums whitespace-nowrap font-medium">
                       {row.label}
-                      {row.actualDays > 0 && (
-                        <span className="ml-1 text-[10px] text-slate-500">({row.actualDays}d actual)</span>
-                      )}
                     </td>
                     <td className="px-4 py-2 text-green-400 text-right tabular-nums">
                       {formatCurrencyCompact(row.origGbp)}
                     </td>
-                    {hasActuals && (
-                      <td className="px-4 py-2 text-green-100 text-right tabular-nums">
-                        {row.actualOrigGbp != null ? formatCurrencyCompact(row.actualOrigGbp) : "—"}
-                      </td>
-                    )}
                     <td className="px-4 py-2 text-green-300 text-right tabular-nums">
                       {Math.round(row.origCount).toLocaleString()}
                     </td>
                     <td className="px-4 py-2 text-red-400 text-right tabular-nums">
                       {formatCurrencyCompact(row.amortGbp)}
                     </td>
-                    {hasActuals && (
-                      <td className="px-4 py-2 text-red-100 text-right tabular-nums">
-                        {row.actualAmortGbp != null ? formatCurrencyCompact(row.actualAmortGbp) : "—"}
-                      </td>
-                    )}
                     <td className="px-4 py-2 text-orange-400 text-right tabular-nums">
                       {formatCurrencyCompact(row.cancGbp)}
                     </td>
-                    {hasActuals && (
-                      <td className="px-4 py-2 text-orange-100 text-right tabular-nums">
-                        {row.actualCancGbp != null ? formatCurrencyCompact(row.actualCancGbp) : "—"}
-                      </td>
-                    )}
                     <td className="px-4 py-2 text-orange-300 text-right tabular-nums">
                       {Math.round(row.cancCount).toLocaleString()}
                     </td>
                     <td className="px-4 py-2 text-purple-400 text-right tabular-nums">
                       {formatCurrencyCompact(row.defGbp)}
                     </td>
-                    {hasActuals && (
-                      <td className="px-4 py-2 text-purple-100 text-right tabular-nums">
-                        {row.actualDefGbp != null ? formatCurrencyCompact(row.actualDefGbp) : "—"}
-                      </td>
-                    )}
                     <td className="px-4 py-2 text-purple-300 text-right tabular-nums">
                       {Math.round(row.defCount).toLocaleString()}
                     </td>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-      })()}
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
