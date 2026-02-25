@@ -2060,12 +2060,12 @@ export function generateForecast(
     }
   }
 
-  // ── Override per-DOW component averages with Quilam decomposition ────────
-  // Honeybear per-DOW averages may differ significantly from Quilam's actual
-  // per-DOW patterns (e.g. Saturday originations).  Where Quilam has ≥ 2
-  // observations for a DOW, use Quilam's average directly.  Simple mean
-  // (not recency-weighted) because the Quilam sample is small.
-  // Same threshold pattern as adjustedNetByDow (Quilam BBL override).
+  // ── Blend Honeybear + Quilam per-DOW component patterns ──────────────────
+  // Honeybear provides longer history (90+ days, recency-weighted) for robust
+  // DOW patterns; Quilam provides recent BBL-level actuals (26 days) that
+  // capture current structural shifts.  Blend both, normalised to the same
+  // scale, weighted by sample size.  Post-hoc calibration sets absolute
+  // levels, so only the relative DOW shape matters here.
   if (quilamDecomp && quilamDecomp.length > 2) {
     const compNames = ["originations", "amortisation", "cancellations", "defaults"] as const;
     const qdDowSums: Record<string, Record<number, number>> = {};
@@ -2083,15 +2083,54 @@ export function generateForecast(
       }
     }
 
-    for (let dow = 0; dow < 7; dow++) {
-      if ((qdDowCounts["originations"][dow] ?? 0) >= 2)
-        observedOrigByDow[dow] = qdDowSums["originations"][dow] / qdDowCounts["originations"][dow];
-      if ((qdDowCounts["amortisation"][dow] ?? 0) >= 2)
-        observedAmortByDow[dow] = qdDowSums["amortisation"][dow] / qdDowCounts["amortisation"][dow];
-      if ((qdDowCounts["cancellations"][dow] ?? 0) >= 2)
-        observedCancByDow[dow] = qdDowSums["cancellations"][dow] / qdDowCounts["cancellations"][dow];
-      if ((qdDowCounts["defaults"][dow] ?? 0) >= 2)
-        observedDefByDow[dow] = qdDowSums["defaults"][dow] / qdDowCounts["defaults"][dow];
+    // Blend weight: proportional to sample size, capped at 0.80
+    const hbDays = sorted.length - 1; // Honeybear observation count
+    const qdDays = quilamDecomp.length;
+    const quilamBlendW = Math.min(qdDays / (qdDays + hbDays), 0.80);
+
+    const targets: Record<string, Record<number, number>> = {
+      originations: observedOrigByDow,
+      amortisation: observedAmortByDow,
+      cancellations: observedCancByDow,
+      defaults: observedDefByDow,
+    };
+
+    for (const c of compNames) {
+      const target = targets[c];
+
+      // Honeybear overall mean (already set in target from previous block)
+      let hbSum = 0, hbCount = 0;
+      for (let dow = 0; dow < 7; dow++) {
+        hbSum += Math.abs(target[dow] ?? 0);
+        hbCount++;
+      }
+      const hbMean = hbCount > 0 ? hbSum / hbCount : 1;
+
+      // Quilam overall mean (for normalisation to same scale)
+      let qdSum = 0, qdCount = 0;
+      for (let dow = 0; dow < 7; dow++) {
+        if ((qdDowCounts[c][dow] ?? 0) >= 2) {
+          qdSum += Math.abs(qdDowSums[c][dow] / qdDowCounts[c][dow]);
+          qdCount++;
+        }
+      }
+      const qdMean = qdCount > 0 ? qdSum / qdCount : hbMean;
+
+      // Scale factor to bring Honeybear values to Quilam level
+      const hbToQdScale = hbMean > 0 ? qdMean / hbMean : 1;
+
+      for (let dow = 0; dow < 7; dow++) {
+        if ((qdDowCounts[c][dow] ?? 0) >= 2) {
+          const qdAvg = qdDowSums[c][dow] / qdDowCounts[c][dow];
+          const hbScaled = (target[dow] ?? 0) * hbToQdScale;
+          // Weighted blend: Quilam × w + Honeybear(scaled) × (1-w)
+          target[dow] = quilamBlendW * qdAvg + (1 - quilamBlendW) * hbScaled;
+        }
+        // DOWs without Quilam data: keep Honeybear value (already set), scaled to Quilam level
+        else {
+          target[dow] = (target[dow] ?? 0) * hbToQdScale;
+        }
+      }
     }
   }
 
