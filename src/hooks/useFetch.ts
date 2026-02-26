@@ -11,7 +11,7 @@ interface UseFetchResult<T> {
   mutate: (updater: T | ((prev: T | null) => T | null)) => void;
 }
 
-const FETCH_TIMEOUT_MS = 30_000; // 30 second timeout
+const FETCH_TIMEOUT_MS = 90_000; // 90 second timeout (forecast model can take ~30s on cold start)
 
 /**
  * Reusable fetch hook with error handling, AbortController, and timeout.
