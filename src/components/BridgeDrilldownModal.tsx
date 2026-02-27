@@ -55,14 +55,21 @@ interface FlagDef {
   badgeStyle: string;
   /** EligFilter that isolates agreements failing this criterion */
   eligFilter: EligFilter;
+  /**
+   * true = this flag is DERIVED from individual criteria (e.g. eligible_receivable_flag
+   * is set to 0 whenever any individual rule fails). Exclude from exclusive count so
+   * that single-criterion failures are not always blocked by this co-occurring flag.
+   */
+  excludeFromExclusive?: boolean;
 }
 
 const FLAG_DEFS: FlagDef[] = [
   // ── Status
   {
     key: "eligible_receivable_flag", badge: "INEL", label: "Ineligible Receivable",
-    description: "Receivable does not meet eligibility criteria for the borrowing base",
+    description: "Derived summary flag — set to 0 whenever any individual eligibility criterion fails. Not itself a criterion; excluded from exclusive counts.",
     failWhen: 0, group: "status", badgeStyle: "bg-red-900/40 text-red-400", eligFilter: "not_eligible",
+    excludeFromExclusive: true,
   },
   {
     key: "exception_receivable_flag", badge: "EXC", label: "Exception Receivable",
@@ -122,8 +129,8 @@ const FLAG_DEFS: FlagDef[] = [
     failWhen: 0, group: "rule", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "qualifying_equip",
   },
   {
-    key: "not_greater_than_2_pia_flag", badge: ">2P", label: "Over 2 PIAs",
-    description: "Customer has more than 2 payment in advance arrangements",
+    key: "not_greater_than_2_pia_flag", badge: ">2P", label: "Over 2 Payments in Arrears",
+    description: "Agreement has more than 2 payments in arrears (criterion W)",
     failWhen: 0, group: "rule", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "over_2_pia",
   },
   {
@@ -233,21 +240,40 @@ interface EligSummaryRow {
   exclusiveBblChange: number;
 }
 
+// The individual criteria flags — excludeFromExclusive flags are NOT counted in the exclusive tally
+const EXCLUSIVE_DEFS = FLAG_DEFS.filter((d) => !d.excludeFromExclusive);
+
 function buildEligibilitySummary(rows: BridgeBucketRow[]): EligSummaryRow[] {
-  // Pre-compute which flags each agreement fails (for efficient exclusive calc)
-  const failingFlagsPerRow = new Map<string, Set<string>>();
+  // Pre-compute which NON-DERIVED flags each agreement fails (for exclusive calc)
+  const failingCriteriaPerRow = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const s = new Set<string>();
+    for (const def of EXCLUSIVE_DEFS) {
+      if (rowFailsFlag(r, def)) s.add(def.key as string);
+    }
+    failingCriteriaPerRow.set(r.agreement_number, s);
+  }
+
+  // Also pre-compute ALL failing flags (for count/bbl totals regardless of derived status)
+  const failingAllPerRow = new Map<string, Set<string>>();
   for (const r of rows) {
     const s = new Set<string>();
     for (const def of FLAG_DEFS) {
       if (rowFailsFlag(r, def)) s.add(def.key as string);
     }
-    failingFlagsPerRow.set(r.agreement_number, s);
+    failingAllPerRow.set(r.agreement_number, s);
   }
 
   return FLAG_DEFS.map((def) => {
     const keyStr = def.key as string;
-    const failing = rows.filter((r) => failingFlagsPerRow.get(r.agreement_number)!.has(keyStr));
-    const exclusive = failing.filter((r) => failingFlagsPerRow.get(r.agreement_number)!.size === 1);
+    const failing = rows.filter((r) => failingAllPerRow.get(r.agreement_number)!.has(keyStr));
+    // Exclusive: fails ONLY this criterion among non-derived criteria
+    const exclusive = def.excludeFromExclusive
+      ? [] // derived flags have no "exclusive" concept
+      : failing.filter((r) => {
+          const criteria = failingCriteriaPerRow.get(r.agreement_number)!;
+          return criteria.size === 1 && criteria.has(keyStr);
+        });
 
     if (failing.length === 0) return null;
 
@@ -378,7 +404,8 @@ export default function BridgeDrilldownModal({
       if (exclusiveDef === null) return baseRows;
       return baseRows.filter((row) => {
         if (!rowFailsFlag(row, exclusiveDef)) return false;
-        if (FLAG_DEFS.some((d) => d.key !== exclusiveDef.key && rowFailsFlag(row, d))) return false;
+        // Only check non-derived criteria for the "no other failing flags" constraint
+        if (EXCLUSIVE_DEFS.some((d) => d.key !== exclusiveDef.key && rowFailsFlag(row, d))) return false;
         return true;
       });
     },
