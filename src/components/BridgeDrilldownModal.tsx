@@ -35,11 +35,11 @@ type EligFilter =
   | "exception"
   | "tu_fail" | "raylo_fail"
   | "defaulted" | "term_over_36"
-  | "ineligible_equip" | "qualifying_equip"
+  | "ineligible_equip"
   | "over_2_pia" | "balance_max"
   | "is_employee" | "not_rgl_perch"
   | "ineligible_fpc" | "ineligible_ltd"
-  | "settled" | "nee" | "mandatory_fpa"
+  | "settled" | "nee"
   | "nosias" | "deceased" | "asset_return"
   | "withdrawn" | "designated_inel";
 
@@ -124,11 +124,6 @@ const FLAG_DEFS: FlagDef[] = [
     failWhen: 0, group: "rule", badgeStyle: "bg-red-900/40 text-red-400", eligFilter: "ineligible_equip",
   },
   {
-    key: "qualifying_equipment_type_flag", badge: "QEQ✗", label: "Non-Qualifying Equipment",
-    description: "Asset does not qualify as standard equipment (counts against Covenant J ≤ 7.5%)",
-    failWhen: 0, group: "rule", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "qualifying_equip",
-  },
-  {
     key: "not_greater_than_2_pia_flag", badge: ">2P", label: "Over 2 Payments in Arrears",
     description: "Agreement has more than 2 payments in arrears (criterion W)",
     failWhen: 0, group: "rule", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "over_2_pia",
@@ -165,11 +160,6 @@ const FLAG_DEFS: FlagDef[] = [
     failWhen: 1, group: "exception", badgeStyle: "bg-orange-900/40 text-orange-400", eligFilter: "nee",
   },
   {
-    key: "mandatory_fpa_notification_flag", badge: "FPA", label: "Mandatory FPA Notification",
-    description: "Requires mandatory first payment advance notification",
-    failWhen: 1, group: "exception", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "mandatory_fpa",
-  },
-  {
     key: "non_remediated_nosias_flag", badge: "NOS", label: "Non-Remediated NOSIAS",
     description: "Has a non-remediated Notice of Sums in Arrears (NOSIAS)",
     failWhen: 1, group: "exception", badgeStyle: "bg-red-900/40 text-red-400", eligFilter: "nosias",
@@ -204,7 +194,6 @@ function applyEligFilter(row: BridgeBucketRow, filter: EligFilter): boolean {
     case "defaulted":         return row.not_defaulted_flag === 0;
     case "term_over_36":      return row.max_original_term_36_flag === 0;
     case "ineligible_equip":  return row.eligible_equipment_type_flag === 0;
-    case "qualifying_equip":  return row.qualifying_equipment_type_flag === 0;
     case "over_2_pia":        return row.not_greater_than_2_pia_flag === 0;
     case "balance_max":       return row.origination_balance_max_flag === 0;
     case "is_employee":       return row.not_an_employee_flag === 0;
@@ -213,7 +202,6 @@ function applyEligFilter(row: BridgeBucketRow, filter: EligFilter): boolean {
     case "ineligible_ltd":    return row.eligible_ltd_company_flag === 0;
     case "settled":           return row.is_settled_flag === 1;
     case "nee":               return row.non_enrolment_exclusion_flag === 1;
-    case "mandatory_fpa":     return row.mandatory_fpa_notification_flag === 1;
     case "nosias":            return row.non_remediated_nosias_flag === 1;
     case "deceased":          return row.deceased_flag === 1;
     case "asset_return":      return row.asset_return_flag === 1;
@@ -629,7 +617,6 @@ export default function BridgeDrilldownModal({
                       <option value="defaulted">Defaulted</option>
                       <option value="term_over_36">Term &gt; 36m</option>
                       <option value="ineligible_equip">Ineligible Equipment</option>
-                      <option value="qualifying_equip">Non-Qualifying Equipment</option>
                       <option value="over_2_pia">Over 2 PIAs</option>
                       <option value="balance_max">Origination Balance Max</option>
                       <option value="is_employee">Is Employee</option>
@@ -640,7 +627,6 @@ export default function BridgeDrilldownModal({
                     <optgroup label="── Exception / Problem Flags ──">
                       <option value="settled">Settled</option>
                       <option value="nee">Non-Enrolment Exclusion</option>
-                      <option value="mandatory_fpa">Mandatory FPA Notification</option>
                       <option value="nosias">Non-Remediated NOSIAS</option>
                       <option value="deceased">Deceased</option>
                       <option value="asset_return">Asset Return</option>
