@@ -340,6 +340,8 @@ export default function BridgeDrilldownModal({
   const [filterElig, setFilterElig] = useState<EligFilter>("all");
   /** When set: Agreements view shows only agreements failing EXCLUSIVELY this flag */
   const [exclusiveDef, setExclusiveDef] = useState<FlagDef | null>(null);
+  /** When true + a specific eligFilter is set: only show agreements failing ONLY that criterion */
+  const [filterExclusiveOnly, setFilterExclusiveOnly] = useState(false);
 
   const focusTrapRef = useFocusTrap<HTMLDivElement>();
   useEscapeKey(onClose);
@@ -361,7 +363,9 @@ export default function BridgeDrilldownModal({
     return () => controller.abort();
   }, [doFetch]);
 
-  useEffect(() => { setPage(0); }, [filterAsset, filterMerchant, filterFunder, filterElig, exclusiveDef]);
+  useEffect(() => { setPage(0); }, [filterAsset, filterMerchant, filterFunder, filterElig, exclusiveDef, filterExclusiveOnly]);
+  // Reset exclusive-only when eligibility filter is cleared
+  useEffect(() => { if (filterElig === "all") setFilterExclusiveOnly(false); }, [filterElig]);
 
   const handleSort = (field: SortField) => {
     if (field === sortField) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -399,18 +403,29 @@ export default function BridgeDrilldownModal({
   );
 
   // filteredRows: also applies exclusive filter (used for Agreements tab)
-  const filteredRows = useMemo(
-    () => {
-      if (exclusiveDef === null) return baseRows;
+  // Two paths: (a) drill-through from summary table via exclusiveDef, (b) filter-bar "Excl. only" checkbox
+  const filteredRows = useMemo(() => {
+    // (a) drill-through from Eligibility Summary tab
+    if (exclusiveDef !== null) {
       return baseRows.filter((row) => {
         if (!rowFailsFlag(row, exclusiveDef)) return false;
-        // Only check non-derived criteria for the "no other failing flags" constraint
+        // Only non-derived criteria count against the "no other fails" constraint
         if (EXCLUSIVE_DEFS.some((d) => d.key !== exclusiveDef.key && rowFailsFlag(row, d))) return false;
         return true;
       });
-    },
-    [baseRows, exclusiveDef]
-  );
+    }
+    // (b) filter-bar checkbox: baseRows already filtered to the chosen criterion;
+    //     additionally require NO other non-derived criterion is failing
+    if (filterExclusiveOnly && filterElig !== "all") {
+      const matchDef = EXCLUSIVE_DEFS.find((d) => d.eligFilter === filterElig);
+      if (matchDef) {
+        return baseRows.filter(
+          (row) => !EXCLUSIVE_DEFS.some((d) => d.key !== matchDef.key && rowFailsFlag(row, d))
+        );
+      }
+    }
+    return baseRows;
+  }, [baseRows, exclusiveDef, filterExclusiveOnly, filterElig]);
 
   // Summary always computed from baseRows so it stays stable when exclusive mode is active
   const eligibilitySummary = useMemo(
@@ -439,7 +454,7 @@ export default function BridgeDrilldownModal({
   const resetAllFilters = () => {
     setFilterAsset("all"); setFilterMerchant("all");
     setFilterFunder("all"); setFilterElig("all");
-    setExclusiveDef(null);
+    setExclusiveDef(null); setFilterExclusiveOnly(false);
   };
 
   const handleExportAgreementsCSV = () => {
@@ -448,7 +463,7 @@ export default function BridgeDrilldownModal({
   const handleExportSummaryCSV = () => exportSummaryCSV(eligibilitySummary, bucketName, date1, date2);
 
   const sortArrow = (f: SortField) => sortField === f ? (sortDir === "asc" ? " ▲" : " ▼") : "";
-  const hasFilters = filterAsset !== "all" || filterMerchant !== "all" || filterFunder !== "all" || filterElig !== "all" || exclusiveDef !== null;
+  const hasFilters = filterAsset !== "all" || filterMerchant !== "all" || filterFunder !== "all" || filterElig !== "all" || exclusiveDef !== null || filterExclusiveOnly;
 
   const selectClass = "bg-slate-800 border border-slate-600 text-slate-200 text-xs rounded px-2 py-1 focus:outline-none focus:border-slate-400";
   const btnBase = "px-3 py-1.5 text-xs font-medium rounded transition-colors";
@@ -595,9 +610,9 @@ export default function BridgeDrilldownModal({
                     </select>
                   </div>
                 )}
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1 flex-wrap">
                   <span className="text-xs text-slate-500 uppercase tracking-wide">Eligibility</span>
-                  <select value={filterElig} onChange={(e) => { setFilterElig(e.target.value as EligFilter); setExclusiveDef(null); }} className={selectClass}>
+                  <select value={filterElig} onChange={(e) => { setFilterElig(e.target.value as EligFilter); setExclusiveDef(null); setFilterExclusiveOnly(false); }} className={selectClass}>
                     <option value="all">All</option>
                     <optgroup label="── Status ──">
                       <option value="fundable">Fundable</option>
@@ -633,14 +648,33 @@ export default function BridgeDrilldownModal({
                       <option value="designated_inel">Designated Ineligible</option>
                     </optgroup>
                   </select>
+                  {/* Excl. only checkbox — only available when a specific criterion is selected */}
+                  {filterElig !== "all" && EXCLUSIVE_DEFS.find((d) => d.eligFilter === filterElig) && (
+                    <label
+                      className={`flex items-center gap-1.5 cursor-pointer select-none ml-1 px-2 py-1 rounded border transition-colors ${
+                        filterExclusiveOnly
+                          ? "bg-violet-900/40 border-violet-600 text-violet-300"
+                          : "bg-slate-800 border-slate-600 text-slate-400 hover:text-slate-200"
+                      }`}
+                      title="Show only agreements where this is the ONLY failing criterion"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={filterExclusiveOnly}
+                        onChange={(e) => setFilterExclusiveOnly(e.target.checked)}
+                        className="w-3 h-3 accent-violet-500"
+                      />
+                      <span className="text-xs font-medium whitespace-nowrap">Excl. only</span>
+                    </label>
+                  )}
                 </div>
 
-                {/* Exclusive mode indicator */}
+                {/* Exclusive mode indicator (from summary drill-through) */}
                 {exclusiveDef && (
-                  <div className="flex items-center gap-1 px-2 py-1 bg-blue-900/40 border border-blue-700 rounded text-xs text-blue-300">
+                  <div className="flex items-center gap-1 px-2 py-1 bg-violet-900/40 border border-violet-700 rounded text-xs text-violet-300">
                     <span className={`inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium ${exclusiveDef.badgeStyle}`}>{exclusiveDef.badge}</span>
                     <span className="font-medium">Exclusive: {exclusiveDef.label} only</span>
-                    <button onClick={() => setExclusiveDef(null)} className="ml-1 text-blue-400 hover:text-blue-200 font-bold" title="Clear exclusive filter">×</button>
+                    <button onClick={() => setExclusiveDef(null)} className="ml-1 text-violet-400 hover:text-violet-200 font-bold" title="Clear exclusive filter">×</button>
                   </div>
                 )}
 
@@ -648,7 +682,7 @@ export default function BridgeDrilldownModal({
                   <button onClick={resetAllFilters} className="text-xs text-slate-500 hover:text-slate-300 underline ml-1">Reset all</button>
                 )}
                 <span className="ml-auto text-xs text-slate-500">
-                  {exclusiveDef
+                  {(exclusiveDef || filterExclusiveOnly)
                     ? `${filteredRows.length.toLocaleString()} exclusive of ${baseRows.length.toLocaleString()} agreements`
                     : hasFilters
                     ? `${baseRows.length.toLocaleString()} of ${data.totalCount.toLocaleString()} agreements`
@@ -706,9 +740,10 @@ export default function BridgeDrilldownModal({
               {viewMode === "summary" && (
                 <div className="overflow-x-auto">
                   <p className="text-xs text-slate-500 mb-3">
-                    Click <span className="text-blue-400 font-medium">All</span> to see every agreement failing a criterion.
-                    Click <span className="text-violet-400 font-medium">Excl.</span> to see agreements failing <em>only</em> that criterion (no overlap with others).
-                    Computed from {filteredRows.length.toLocaleString()} agreement{filteredRows.length !== 1 ? "s" : ""} matching current filters.
+                    Click <span className="text-blue-400 font-medium">All ↗</span> to see every agreement failing a criterion.
+                    Click <span className="text-violet-400 font-medium">Excl. only ↗</span> to see agreements failing <em>only</em> that criterion (no overlap with others).
+                    Tip: use the <span className="text-violet-400 font-medium">Excl. only</span> checkbox in the filter bar to directly filter to exclusive failures.
+                    Computed from {baseRows.length.toLocaleString()} agreement{baseRows.length !== 1 ? "s" : ""} matching current filters.
                   </p>
                   {eligibilitySummary.length === 0 ? (
                     <p className="text-center py-8 text-slate-500 text-sm">No eligibility issues in this bucket.</p>
