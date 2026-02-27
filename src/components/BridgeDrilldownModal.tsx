@@ -26,6 +26,7 @@ type SortField =
   | "d1_advance_rate"
   | "d2_advance_rate";
 type SortDir = "asc" | "desc";
+type ViewMode = "agreements" | "summary";
 
 type EligFilter =
   | "all"
@@ -58,6 +59,227 @@ type EligFilter =
   | "asset_return"
   | "withdrawn"
   | "designated_inel";
+
+// ── Flag definitions ─────────────────────────────────────────────────────────
+// Used for: legend, eligibility summary aggregation, badge rendering
+
+interface FlagDef {
+  key: keyof BridgeBucketRow;
+  badge: string;
+  label: string;
+  description: string;
+  /** value of the flag that indicates a PROBLEM */
+  failWhen: 0 | 1;
+  group: "status" | "score" | "rule" | "exception";
+  badgeStyle: string; // tailwind classes for the badge
+}
+
+const FLAG_DEFS: FlagDef[] = [
+  // ── Status / overall
+  {
+    key: "eligible_receivable_flag",
+    badge: "INEL",
+    label: "Ineligible Receivable",
+    description: "Receivable does not meet eligibility criteria for the borrowing base",
+    failWhen: 0,
+    group: "status",
+    badgeStyle: "bg-red-900/40 text-red-400",
+  },
+  {
+    key: "exception_receivable_flag",
+    badge: "EXC",
+    label: "Exception Receivable",
+    description: "Counts towards the exception receivables covenant (Covenant H ≤ 5%)",
+    failWhen: 1,
+    group: "status",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  {
+    key: "is_settled_flag",
+    badge: "SETL",
+    label: "Settled",
+    description: "Agreement has settled / been paid off — excluded from the pool",
+    failWhen: 1,
+    group: "status",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  {
+    key: "designated_ineligible_flag",
+    badge: "DESIG",
+    label: "Designated Ineligible",
+    description: "Manually designated as ineligible by the servicer",
+    failWhen: 1,
+    group: "status",
+    badgeStyle: "bg-red-900/40 text-red-400",
+  },
+  {
+    key: "withdrawn_receivable_flag",
+    badge: "WDN",
+    label: "Withdrawn Receivable",
+    description: "Receivable has been withdrawn from the pool",
+    failWhen: 1,
+    group: "status",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  {
+    key: "asset_return_flag",
+    badge: "RET",
+    label: "Asset Return",
+    description: "Asset has been returned — agreement excluded from borrowing base",
+    failWhen: 1,
+    group: "status",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  // ── Score checks
+  {
+    key: "transunion_score_flag",
+    badge: "TU✗",
+    label: "TU Score Fail",
+    description: "TransUnion credit score below minimum threshold for the applicable covenant",
+    failWhen: 0,
+    group: "score",
+    badgeStyle: "bg-red-900/40 text-red-400",
+  },
+  {
+    key: "raylo_score_flag",
+    badge: "RS✗",
+    label: "Raylo Score Fail",
+    description: "Internal Raylo risk score below required threshold",
+    failWhen: 0,
+    group: "score",
+    badgeStyle: "bg-red-900/40 text-red-400",
+  },
+  // ── Eligibility rule fails (flag=0 means fails the rule)
+  {
+    key: "not_defaulted_flag",
+    badge: "DEF",
+    label: "Defaulted",
+    description: "Agreement is in default status (not_defaulted_flag = 0)",
+    failWhen: 0,
+    group: "rule",
+    badgeStyle: "bg-red-900/40 text-red-400",
+  },
+  {
+    key: "max_original_term_36_flag",
+    badge: "T>36",
+    label: "Term > 36 months",
+    description: "Original loan term exceeds the 36-month maximum eligibility rule",
+    failWhen: 0,
+    group: "rule",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  {
+    key: "eligible_equipment_type_flag",
+    badge: "EQ✗",
+    label: "Ineligible Equipment",
+    description: "Asset category is not an eligible equipment type (phones, tablets, laptops, consoles, TVs)",
+    failWhen: 0,
+    group: "rule",
+    badgeStyle: "bg-red-900/40 text-red-400",
+  },
+  {
+    key: "qualifying_equipment_type_flag",
+    badge: "QEQ✗",
+    label: "Non-Qualifying Equipment",
+    description: "Asset does not qualify as standard equipment (counts against Covenant J ≤ 7.5%)",
+    failWhen: 0,
+    group: "rule",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  {
+    key: "not_greater_than_2_pia_flag",
+    badge: ">2P",
+    label: "Over 2 PIAs",
+    description: "Customer has more than 2 payment in advance arrangements",
+    failWhen: 0,
+    group: "rule",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  {
+    key: "origination_balance_max_flag",
+    badge: "OBM✗",
+    label: "Origination Balance Max",
+    description: "Origination balance exceeds the maximum allowed at origination",
+    failWhen: 0,
+    group: "rule",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  {
+    key: "not_an_employee_flag",
+    badge: "EMP",
+    label: "Is Employee",
+    description: "Customer is a Raylo employee — excluded from borrowing base",
+    failWhen: 0,
+    group: "rule",
+    badgeStyle: "bg-red-900/40 text-red-400",
+  },
+  {
+    key: "rgl_own_book_perch_flag",
+    badge: "RGL✗",
+    label: "Non-RGL / Perch",
+    description: "Agreement not originated on Raylo's own book or via Perch",
+    failWhen: 0,
+    group: "rule",
+    badgeStyle: "bg-red-900/40 text-red-400",
+  },
+  {
+    key: "eligible_fpc_provider_flag",
+    badge: "FPC✗",
+    label: "Ineligible FPC Provider",
+    description: "First payment collection provider is not on the approved list",
+    failWhen: 0,
+    group: "rule",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  {
+    key: "eligible_ltd_company_flag",
+    badge: "LTD✗",
+    label: "Ineligible Ltd Company",
+    description: "SME customer is a limited company that does not meet eligibility criteria",
+    failWhen: 0,
+    group: "rule",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  // ── Exception / problem flags (flag=1 means problem)
+  {
+    key: "non_enrolment_exclusion_flag",
+    badge: "NEE",
+    label: "Non-Enrolment Exclusion",
+    description: "Consumer agreement excluded due to mandatory enrolment rules",
+    failWhen: 1,
+    group: "exception",
+    badgeStyle: "bg-orange-900/40 text-orange-400",
+  },
+  {
+    key: "mandatory_fpa_notification_flag",
+    badge: "FPA",
+    label: "Mandatory FPA Notification",
+    description: "Requires mandatory first payment advance notification",
+    failWhen: 1,
+    group: "exception",
+    badgeStyle: "bg-amber-900/40 text-amber-400",
+  },
+  {
+    key: "non_remediated_nosias_flag",
+    badge: "NOS",
+    label: "Non-Remediated NOSIAS",
+    description: "Has a non-remediated Notice of Sums in Arrears (NOSIAS)",
+    failWhen: 1,
+    group: "exception",
+    badgeStyle: "bg-red-900/40 text-red-400",
+  },
+  {
+    key: "deceased_flag",
+    badge: "DEC",
+    label: "Deceased Customer",
+    description: "Customer has been flagged as deceased",
+    failWhen: 1,
+    group: "exception",
+    badgeStyle: "bg-red-900/40 text-red-400",
+  },
+];
+
+// SME is a classification badge, not a failing flag — handled separately in the FLAGS column
 
 const PAGE_SIZE = 50;
 
@@ -114,6 +336,80 @@ function applyEligFilter(row: BridgeBucketRow, filter: EligFilter): boolean {
   }
 }
 
+function rowFailsFlag(row: BridgeBucketRow, def: FlagDef): boolean {
+  const val = row[def.key] as number;
+  return val === def.failWhen;
+}
+
+interface EligSummaryRow {
+  def: FlagDef;
+  count: number;
+  totalPrincipal: number;
+  totalBblChange: number;
+  totalD2Bbl: number;
+  avgD2AdvanceRate: number;
+}
+
+function buildEligibilitySummary(rows: BridgeBucketRow[]): EligSummaryRow[] {
+  return FLAG_DEFS.map((def) => {
+    const failing = rows.filter((r) => rowFailsFlag(r, def));
+    const count = failing.length;
+    const totalPrincipal = failing.reduce((s, r) => s + r.principal, 0);
+    const totalBblChange = failing.reduce((s, r) => s + r.bbl_change, 0);
+    const totalD2Bbl = failing.reduce((s, r) => s + r.d2_bbl_total, 0);
+    const avgD2AdvanceRate =
+      count > 0 ? failing.reduce((s, r) => s + r.d2_advance_rate, 0) / count : 0;
+    return { def, count, totalPrincipal, totalBblChange, totalD2Bbl, avgD2AdvanceRate };
+  })
+    .filter((r) => r.count > 0)
+    .sort((a, b) => Math.abs(b.totalBblChange) - Math.abs(a.totalBblChange));
+}
+
+function downloadCSV(filename: string, csv: string) {
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportSummaryCSV(
+  summary: EligSummaryRow[],
+  bucketName: string,
+  date1: string,
+  date2: string
+) {
+  const header = [
+    "Criterion",
+    "Badge",
+    "Group",
+    "Agreements Failing",
+    "Total Principal (£)",
+    "Net Δ BBL (£)",
+    "d2 BBL Total (£)",
+    "Avg d2 Advance Rate (%)",
+  ].join(",");
+  const rows = summary.map((r) =>
+    [
+      `"${r.def.label}"`,
+      r.def.badge,
+      r.def.group,
+      r.count,
+      r.totalPrincipal.toFixed(2),
+      r.totalBblChange.toFixed(2),
+      r.totalD2Bbl.toFixed(2),
+      (r.avgD2AdvanceRate * 100).toFixed(1),
+    ].join(",")
+  );
+  const csv = [header, ...rows].join("\n");
+  downloadCSV(
+    `bridge_eligibility_summary_${bucketName.replace(/\s+/g, "_")}_${date1}_to_${date2}.csv`,
+    csv
+  );
+}
+
 export default function BridgeDrilldownModal({
   sort,
   bucketName,
@@ -127,6 +423,8 @@ export default function BridgeDrilldownModal({
   const [sortField, setSortField] = useState<SortField>("bbl_change");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [page, setPage] = useState(0);
+  const [viewMode, setViewMode] = useState<ViewMode>("agreements");
+  const [showLegend, setShowLegend] = useState(false);
 
   // Filters
   const [filterAsset, setFilterAsset] = useState("all");
@@ -231,12 +529,21 @@ export default function BridgeDrilldownModal({
     [sortedRows, filterAsset, filterMerchant, filterFunder, filterElig]
   );
 
+  const eligibilitySummary = useMemo(
+    () => (filteredRows.length > 0 ? buildEligibilitySummary(filteredRows) : []),
+    [filteredRows]
+  );
+
   const totalPages = Math.ceil(filteredRows.length / PAGE_SIZE);
   const pagedRows = filteredRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
-  const handleExportCSV = () => {
+  const handleExportAgreementsCSV = () => {
     const params = new URLSearchParams({ date1, date2, sort: String(sort), format: "csv" });
     window.location.href = `/api/bridge-drilldown?${params.toString()}`;
+  };
+
+  const handleExportSummaryCSV = () => {
+    exportSummaryCSV(eligibilitySummary, bucketName, date1, date2);
   };
 
   const sortArrow = (field: SortField) =>
@@ -245,6 +552,9 @@ export default function BridgeDrilldownModal({
   const hasFilters = filterAsset !== "all" || filterMerchant !== "all" || filterFunder !== "all" || filterElig !== "all";
 
   const selectClass = "bg-slate-800 border border-slate-600 text-slate-200 text-xs rounded px-2 py-1 focus:outline-none focus:border-slate-400";
+  const btnBase = "px-3 py-1.5 text-xs font-medium rounded transition-colors";
+  const btnActive = "bg-blue-600 text-white";
+  const btnInactive = "bg-slate-800 border border-slate-600 text-slate-300 hover:bg-slate-700";
 
   return (
     <ModalPortal>
@@ -252,7 +562,13 @@ export default function BridgeDrilldownModal({
       className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div ref={focusTrapRef} role="dialog" aria-modal="true" aria-label={`Bridge drilldown: ${bucketName}`} className="bg-slate-900 border border-slate-700 rounded-lg shadow-xl max-w-[95vw] w-full max-h-[90vh] flex flex-col">
+      <div
+        ref={focusTrapRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Bridge drilldown: ${bucketName}`}
+        className="bg-slate-900 border border-slate-700 rounded-lg shadow-xl max-w-[95vw] w-full max-h-[90vh] flex flex-col"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700">
           <div>
@@ -262,24 +578,97 @@ export default function BridgeDrilldownModal({
               {data && ` | ${data.totalCount.toLocaleString()} agreements | Net BBL: ${formatCurrencyDecimal(data.totalBblChange)}`}
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             {data && data.rows.length > 0 && (
-              <button
-                onClick={handleExportCSV}
-                className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-500 transition-colors"
-              >
-                Export CSV
-              </button>
+              <>
+                {/* View toggle */}
+                <div className="flex items-center gap-1 mr-2">
+                  <button
+                    onClick={() => setViewMode("agreements")}
+                    className={`${btnBase} ${viewMode === "agreements" ? btnActive : btnInactive}`}
+                  >
+                    Agreements
+                  </button>
+                  <button
+                    onClick={() => setViewMode("summary")}
+                    className={`${btnBase} ${viewMode === "summary" ? btnActive : btnInactive}`}
+                  >
+                    Eligibility Summary
+                  </button>
+                </div>
+                {/* Flag legend toggle */}
+                <button
+                  onClick={() => setShowLegend((v) => !v)}
+                  title="Flag definitions"
+                  className={`px-2.5 py-1.5 text-xs font-bold rounded border transition-colors ${
+                    showLegend
+                      ? "bg-slate-600 border-slate-500 text-white"
+                      : "bg-slate-800 border-slate-600 text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  ? Flags
+                </button>
+                {/* Export */}
+                <button
+                  onClick={viewMode === "agreements" ? handleExportAgreementsCSV : handleExportSummaryCSV}
+                  className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-600 transition-colors"
+                >
+                  Export CSV
+                </button>
+              </>
             )}
             <button
               onClick={onClose}
               aria-label="Close drilldown"
-              className="text-slate-500 hover:text-slate-300 text-2xl leading-none"
+              className="text-slate-500 hover:text-slate-300 text-2xl leading-none ml-1"
             >
               &times;
             </button>
           </div>
         </div>
+
+        {/* Flag Legend Panel */}
+        {showLegend && (
+          <div className="px-6 py-4 bg-slate-800/60 border-b border-slate-700">
+            <p className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-3">Flag Definitions</p>
+            {(["status", "score", "rule", "exception"] as const).map((group) => {
+              const groupFlags = FLAG_DEFS.filter((f) => f.group === group);
+              const groupLabel: Record<string, string> = {
+                status: "Status",
+                score: "Score Checks",
+                rule: "Eligibility Rules",
+                exception: "Exception / Problem",
+              };
+              return (
+                <div key={group} className="mb-3">
+                  <p className="text-[10px] uppercase tracking-widest text-slate-500 mb-1.5">{groupLabel[group]}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {groupFlags.map((f) => (
+                      <div key={f.key as string} className="flex items-start gap-1.5 min-w-[200px] max-w-[280px]">
+                        <span className={`inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium shrink-0 ${f.badgeStyle}`}>
+                          {f.badge}
+                        </span>
+                        <div>
+                          <span className="text-[11px] text-slate-200 font-medium">{f.label}</span>
+                          <p className="text-[10px] text-slate-500 leading-tight">{f.description}</p>
+                        </div>
+                      </div>
+                    ))}
+                    {group === "status" && (
+                      <div className="flex items-start gap-1.5 min-w-[200px] max-w-[280px]">
+                        <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium shrink-0 bg-purple-900/40 text-purple-400">SME</span>
+                        <div>
+                          <span className="text-[11px] text-slate-200 font-medium">SME Agreement</span>
+                          <p className="text-[10px] text-slate-500 leading-tight">Agreement with a business customer (for_business = true)</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Content */}
         <div className="flex-1 overflow-auto px-6 py-4">
@@ -378,125 +767,147 @@ export default function BridgeDrilldownModal({
                 </span>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-700 text-xs">
-                  <thead className="bg-slate-800">
-                    <tr>
-                      <th
-                        onClick={() => handleSort("agreement_number")}
-                        className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider cursor-pointer hover:text-slate-200 whitespace-nowrap"
+              {/* ── AGREEMENTS VIEW ── */}
+              {viewMode === "agreements" && (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-slate-700 text-xs">
+                      <thead className="bg-slate-800">
+                        <tr>
+                          <th onClick={() => handleSort("agreement_number")} className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider cursor-pointer hover:text-slate-200 whitespace-nowrap">
+                            Agreement{sortArrow("agreement_number")}
+                          </th>
+                          <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Category</th>
+                          <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Started</th>
+                          <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Asset</th>
+                          <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Merchant</th>
+                          <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Funder</th>
+                          <th className="px-2 py-2 text-center font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Term</th>
+                          <th className="px-2 py-2 text-right font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">TU Score</th>
+                          {/* d1 */}
+                          <th className="px-2 py-2 text-center font-medium text-blue-400 uppercase tracking-wider border-l border-slate-600 whitespace-nowrap">d1 Settled</th>
+                          <th onClick={() => handleSort("d1_advance_rate")} className="px-2 py-2 text-right font-medium text-blue-400 uppercase tracking-wider cursor-pointer hover:text-blue-200 whitespace-nowrap">
+                            d1 AR{sortArrow("d1_advance_rate")}
+                          </th>
+                          <th className="px-2 py-2 text-center font-medium text-blue-400 uppercase tracking-wider whitespace-nowrap">d1 Fund</th>
+                          <th onClick={() => handleSort("d1_bbl_total")} className="px-2 py-2 text-right font-medium text-blue-400 uppercase tracking-wider cursor-pointer hover:text-blue-200 whitespace-nowrap">
+                            d1 BBL{sortArrow("d1_bbl_total")}
+                          </th>
+                          {/* d2 */}
+                          <th className="px-2 py-2 text-center font-medium text-emerald-400 uppercase tracking-wider border-l border-slate-600 whitespace-nowrap">d2 Settled</th>
+                          <th onClick={() => handleSort("d2_advance_rate")} className="px-2 py-2 text-right font-medium text-emerald-400 uppercase tracking-wider cursor-pointer hover:text-emerald-200 whitespace-nowrap">
+                            d2 AR{sortArrow("d2_advance_rate")}
+                          </th>
+                          <th className="px-2 py-2 text-center font-medium text-emerald-400 uppercase tracking-wider whitespace-nowrap">d2 Fund</th>
+                          <th onClick={() => handleSort("d2_bbl_total")} className="px-2 py-2 text-right font-medium text-emerald-400 uppercase tracking-wider cursor-pointer hover:text-emerald-200 whitespace-nowrap">
+                            d2 BBL{sortArrow("d2_bbl_total")}
+                          </th>
+                          {/* delta */}
+                          <th onClick={() => handleSort("bbl_change")} className="px-2 py-2 text-right font-medium text-amber-400 uppercase tracking-wider border-l border-slate-600 cursor-pointer hover:text-amber-200 whitespace-nowrap">
+                            &Delta; BBL{sortArrow("bbl_change")}
+                          </th>
+                          <th onClick={() => handleSort("principal")} className="px-2 py-2 text-right font-medium text-slate-400 uppercase tracking-wider cursor-pointer hover:text-slate-200 whitespace-nowrap">
+                            Principal{sortArrow("principal")}
+                          </th>
+                          <th className="px-2 py-2 text-center font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Flags</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-700">
+                        {pagedRows.map((row) => (
+                          <BucketRow key={row.agreement_number} row={row} />
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {filteredRows.length === 0 && (
+                    <p className="text-center py-8 text-slate-500 text-sm">No agreements match the selected filters.</p>
+                  )}
+                  {totalPages > 1 && (
+                    <div className="flex items-center justify-between mt-4">
+                      <button
+                        onClick={() => setPage((p) => Math.max(0, p - 1))}
+                        disabled={page === 0}
+                        className="px-3 py-1 text-sm border border-slate-600 text-slate-300 rounded-md disabled:opacity-40 hover:bg-slate-800"
                       >
-                        Agreement{sortArrow("agreement_number")}
-                      </th>
-                      <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
-                        Category
-                      </th>
-                      <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
-                        Started
-                      </th>
-                      <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
-                        Asset
-                      </th>
-                      <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
-                        Merchant
-                      </th>
-                      <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
-                        Funder
-                      </th>
-                      <th className="px-2 py-2 text-center font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
-                        Term
-                      </th>
-                      <th className="px-2 py-2 text-right font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
-                        TU Score
-                      </th>
-                      {/* d1 columns */}
-                      <th className="px-2 py-2 text-center font-medium text-blue-400 uppercase tracking-wider border-l border-slate-600 whitespace-nowrap">
-                        d1 Settled
-                      </th>
-                      <th
-                        onClick={() => handleSort("d1_advance_rate")}
-                        className="px-2 py-2 text-right font-medium text-blue-400 uppercase tracking-wider cursor-pointer hover:text-blue-200 whitespace-nowrap"
+                        Previous
+                      </button>
+                      <span className="text-sm text-slate-100">
+                        Page {page + 1} of {totalPages} ({filteredRows.length.toLocaleString()} records)
+                      </span>
+                      <button
+                        onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                        disabled={page >= totalPages - 1}
+                        className="px-3 py-1 text-sm border border-slate-600 text-slate-300 rounded-md disabled:opacity-40 hover:bg-slate-800"
                       >
-                        d1 AR{sortArrow("d1_advance_rate")}
-                      </th>
-                      <th className="px-2 py-2 text-center font-medium text-blue-400 uppercase tracking-wider whitespace-nowrap">
-                        d1 Fund
-                      </th>
-                      <th
-                        onClick={() => handleSort("d1_bbl_total")}
-                        className="px-2 py-2 text-right font-medium text-blue-400 uppercase tracking-wider cursor-pointer hover:text-blue-200 whitespace-nowrap"
-                      >
-                        d1 BBL{sortArrow("d1_bbl_total")}
-                      </th>
-                      {/* d2 columns */}
-                      <th className="px-2 py-2 text-center font-medium text-emerald-400 uppercase tracking-wider border-l border-slate-600 whitespace-nowrap">
-                        d2 Settled
-                      </th>
-                      <th
-                        onClick={() => handleSort("d2_advance_rate")}
-                        className="px-2 py-2 text-right font-medium text-emerald-400 uppercase tracking-wider cursor-pointer hover:text-emerald-200 whitespace-nowrap"
-                      >
-                        d2 AR{sortArrow("d2_advance_rate")}
-                      </th>
-                      <th className="px-2 py-2 text-center font-medium text-emerald-400 uppercase tracking-wider whitespace-nowrap">
-                        d2 Fund
-                      </th>
-                      <th
-                        onClick={() => handleSort("d2_bbl_total")}
-                        className="px-2 py-2 text-right font-medium text-emerald-400 uppercase tracking-wider cursor-pointer hover:text-emerald-200 whitespace-nowrap"
-                      >
-                        d2 BBL{sortArrow("d2_bbl_total")}
-                      </th>
-                      {/* delta */}
-                      <th
-                        onClick={() => handleSort("bbl_change")}
-                        className="px-2 py-2 text-right font-medium text-amber-400 uppercase tracking-wider border-l border-slate-600 cursor-pointer hover:text-amber-200 whitespace-nowrap"
-                      >
-                        &Delta; BBL{sortArrow("bbl_change")}
-                      </th>
-                      <th
-                        onClick={() => handleSort("principal")}
-                        className="px-2 py-2 text-right font-medium text-slate-400 uppercase tracking-wider cursor-pointer hover:text-slate-200 whitespace-nowrap"
-                      >
-                        Principal{sortArrow("principal")}
-                      </th>
-                      <th className="px-2 py-2 text-center font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
-                        Flags
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-700">
-                    {pagedRows.map((row) => (
-                      <BucketRow key={row.agreement_number} row={row} />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {filteredRows.length === 0 && (
-                <p className="text-center py-8 text-slate-500 text-sm">No agreements match the selected filters.</p>
+                        Next
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
 
-              {/* Pagination */}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between mt-4">
-                  <button
-                    onClick={() => setPage((p) => Math.max(0, p - 1))}
-                    disabled={page === 0}
-                    className="px-3 py-1 text-sm border border-slate-600 text-slate-300 rounded-md disabled:opacity-40 hover:bg-slate-800"
-                  >
-                    Previous
-                  </button>
-                  <span className="text-sm text-slate-100">
-                    Page {page + 1} of {totalPages} ({filteredRows.length.toLocaleString()} records)
-                  </span>
-                  <button
-                    onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                    disabled={page >= totalPages - 1}
-                    className="px-3 py-1 text-sm border border-slate-600 text-slate-300 rounded-md disabled:opacity-40 hover:bg-slate-800"
-                  >
-                    Next
-                  </button>
+              {/* ── ELIGIBILITY SUMMARY VIEW ── */}
+              {viewMode === "summary" && (
+                <div className="overflow-x-auto">
+                  <p className="text-xs text-slate-500 mb-3">
+                    Showing the BBL impact and principal exposure for each eligibility criterion.
+                    Rows computed from {filteredRows.length.toLocaleString()} agreement{filteredRows.length !== 1 ? "s" : ""} matching current filters.
+                    Agreements can appear in multiple rows (one per failing criterion).
+                  </p>
+                  {eligibilitySummary.length === 0 ? (
+                    <p className="text-center py-8 text-slate-500 text-sm">No eligibility issues in this bucket.</p>
+                  ) : (
+                    <table className="min-w-full divide-y divide-slate-700 text-xs">
+                      <thead className="bg-slate-800">
+                        <tr>
+                          <th className="px-3 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Criterion</th>
+                          <th className="px-3 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Badge</th>
+                          <th className="px-3 py-2 text-right font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap"># Agreements</th>
+                          <th className="px-3 py-2 text-right font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Total Principal</th>
+                          <th className="px-3 py-2 text-right font-medium text-amber-400 uppercase tracking-wider whitespace-nowrap">Net &Delta; BBL</th>
+                          <th className="px-3 py-2 text-right font-medium text-emerald-400 uppercase tracking-wider whitespace-nowrap">d2 BBL Total</th>
+                          <th className="px-3 py-2 text-right font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Avg d2 AR</th>
+                          <th className="px-3 py-2 text-left font-medium text-slate-400 uppercase tracking-wider">Description</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-700">
+                        {eligibilitySummary.map((row) => (
+                          <tr key={row.def.key as string} className="hover:bg-slate-800">
+                            <td className="px-3 py-2 text-slate-200 whitespace-nowrap font-medium">{row.def.label}</td>
+                            <td className="px-3 py-2 whitespace-nowrap">
+                              <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium ${row.def.badgeStyle}`}>
+                                {row.def.badge}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums text-slate-300">{row.count.toLocaleString()}</td>
+                            <td className="px-3 py-2 text-right tabular-nums text-slate-300">{formatCurrencyDecimal(row.totalPrincipal)}</td>
+                            <td className={`px-3 py-2 text-right tabular-nums font-medium ${row.totalBblChange >= 0 ? "text-green-400" : "text-red-400"}`}>
+                              {row.totalBblChange >= 0 ? "+" : ""}{formatCurrencyDecimal(row.totalBblChange)}
+                            </td>
+                            <td className="px-3 py-2 text-right tabular-nums text-emerald-400">{formatCurrencyDecimal(row.totalD2Bbl)}</td>
+                            <td className="px-3 py-2 text-right tabular-nums text-slate-300">{formatAR(row.avgD2AdvanceRate)}</td>
+                            <td className="px-3 py-2 text-slate-500 text-[11px] max-w-[300px]">{row.def.description}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot className="border-t border-slate-600 bg-slate-800/50">
+                        <tr>
+                          <td colSpan={2} className="px-3 py-2 text-xs text-slate-400 font-medium">
+                            {eligibilitySummary.length} criteria with at least one failing agreement
+                          </td>
+                          <td className="px-3 py-2 text-right text-xs text-slate-400">—</td>
+                          <td className="px-3 py-2 text-right text-xs text-slate-400">—</td>
+                          <td className="px-3 py-2 text-right text-xs font-medium text-amber-400 tabular-nums">
+                            {(() => {
+                              const netTotal = eligibilitySummary.reduce((s, r) => s + r.totalBblChange, 0);
+                              return `${netTotal >= 0 ? "+" : ""}${formatCurrencyDecimal(netTotal)}`;
+                            })()}
+                          </td>
+                          <td colSpan={3} />
+                        </tr>
+                      </tfoot>
+                    </table>
+                  )}
                 </div>
               )}
             </>
@@ -515,37 +926,24 @@ export default function BridgeDrilldownModal({
 function BucketRow({ row }: { row: BridgeBucketRow }) {
   const arChanged = row.d1_advance_rate !== row.d2_advance_rate;
   const fundChanged = row.d1_fundable_flag !== row.d2_fundable_flag;
-  const settledChanged =
-    (row.d1_settled_date == null) !== (row.d2_settled_date == null);
+  const settledChanged = (row.d1_settled_date == null) !== (row.d2_settled_date == null);
 
   return (
     <tr className="hover:bg-slate-800">
-      <td className="px-2 py-1.5 text-slate-100 font-mono whitespace-nowrap">
-        {row.agreement_number}
-      </td>
+      <td className="px-2 py-1.5 text-slate-100 font-mono whitespace-nowrap">{row.agreement_number}</td>
       <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap">
         <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-700 text-slate-300">
           {row.bridge_category}
         </span>
       </td>
-      <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap">
-        {formatDate(row.agreement_started_date)}
-      </td>
-      <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap">
-        {row.asset_category}
-      </td>
-      <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap max-w-[120px] truncate">
-        {row.merchant_name}
-      </td>
-      <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap max-w-[100px] truncate">
-        {row.current_funder_name || "\u2014"}
-      </td>
+      <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap">{formatDate(row.agreement_started_date)}</td>
+      <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap">{row.asset_category}</td>
+      <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap max-w-[120px] truncate">{row.merchant_name}</td>
+      <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap max-w-[100px] truncate">{row.current_funder_name || "\u2014"}</td>
       <td className="px-2 py-1.5 text-center text-slate-300 whitespace-nowrap">
         {row.loan_term_months != null ? `${row.loan_term_months}m` : "\u2014"}
       </td>
-      <td className="px-2 py-1.5 text-right text-slate-300">
-        {row.transunion_score ?? "\u2014"}
-      </td>
+      <td className="px-2 py-1.5 text-right text-slate-300">{row.transunion_score ?? "\u2014"}</td>
       {/* d1 */}
       <td className={`px-2 py-1.5 text-center border-l border-slate-700 ${settledChanged ? "font-bold" : ""}`}>
         {row.d1_settled_date ? (
@@ -554,17 +952,11 @@ function BucketRow({ row }: { row: BridgeBucketRow }) {
           <span className="text-slate-600">&mdash;</span>
         )}
       </td>
-      <td className={`px-2 py-1.5 text-right ${arChanged ? "font-bold text-amber-400" : "text-slate-300"}`}>
-        {formatAR(row.d1_advance_rate)}
-      </td>
+      <td className={`px-2 py-1.5 text-right ${arChanged ? "font-bold text-amber-400" : "text-slate-300"}`}>{formatAR(row.d1_advance_rate)}</td>
       <td className={`px-2 py-1.5 text-center ${fundChanged ? "font-bold" : ""}`}>
-        <span className={formatFlagClass(row.d1_fundable_flag)}>
-          {formatFlag(row.d1_fundable_flag)}
-        </span>
+        <span className={formatFlagClass(row.d1_fundable_flag)}>{formatFlag(row.d1_fundable_flag)}</span>
       </td>
-      <td className="px-2 py-1.5 text-right text-slate-300 tabular-nums">
-        {formatCurrencyDecimal(row.d1_bbl_total)}
-      </td>
+      <td className="px-2 py-1.5 text-right text-slate-300 tabular-nums">{formatCurrencyDecimal(row.d1_bbl_total)}</td>
       {/* d2 */}
       <td className={`px-2 py-1.5 text-center border-l border-slate-700 ${settledChanged ? "font-bold" : ""}`}>
         {row.d2_settled_date ? (
@@ -573,33 +965,21 @@ function BucketRow({ row }: { row: BridgeBucketRow }) {
           <span className="text-slate-600">&mdash;</span>
         )}
       </td>
-      <td className={`px-2 py-1.5 text-right ${arChanged ? "font-bold text-amber-400" : "text-slate-300"}`}>
-        {formatAR(row.d2_advance_rate)}
-      </td>
+      <td className={`px-2 py-1.5 text-right ${arChanged ? "font-bold text-amber-400" : "text-slate-300"}`}>{formatAR(row.d2_advance_rate)}</td>
       <td className={`px-2 py-1.5 text-center ${fundChanged ? "font-bold" : ""}`}>
-        <span className={formatFlagClass(row.d2_fundable_flag)}>
-          {formatFlag(row.d2_fundable_flag)}
-        </span>
+        <span className={formatFlagClass(row.d2_fundable_flag)}>{formatFlag(row.d2_fundable_flag)}</span>
       </td>
-      <td className="px-2 py-1.5 text-right text-slate-300 tabular-nums">
-        {formatCurrencyDecimal(row.d2_bbl_total)}
-      </td>
+      <td className="px-2 py-1.5 text-right text-slate-300 tabular-nums">{formatCurrencyDecimal(row.d2_bbl_total)}</td>
       {/* delta */}
       <td
         className={`px-2 py-1.5 text-right font-medium tabular-nums border-l border-slate-700 ${
-          row.bbl_change > 0
-            ? "text-green-400"
-            : row.bbl_change < 0
-            ? "text-red-400"
-            : "text-slate-500"
+          row.bbl_change > 0 ? "text-green-400" : row.bbl_change < 0 ? "text-red-400" : "text-slate-500"
         }`}
       >
         {row.bbl_change > 0 ? "+" : ""}
         {formatCurrencyDecimal(row.bbl_change)}
       </td>
-      <td className="px-2 py-1.5 text-right text-slate-300 tabular-nums">
-        {formatCurrencyDecimal(row.principal)}
-      </td>
+      <td className="px-2 py-1.5 text-right text-slate-300 tabular-nums">{formatCurrencyDecimal(row.principal)}</td>
       {/* Flags — show only active/failing flags */}
       <td className="px-2 py-1.5 text-center whitespace-nowrap">
         <div className="flex flex-wrap gap-0.5 justify-center">
@@ -607,75 +987,17 @@ function BucketRow({ row }: { row: BridgeBucketRow }) {
           {row.for_business && (
             <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-purple-900/40 text-purple-400" title="SME Agreement">SME</span>
           )}
-          {row.non_enrolment_exclusion_flag === 1 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-orange-900/40 text-orange-400" title="Non-Enrolment Exclusion">NEE</span>
-          )}
-          {/* Status flags */}
-          {row.is_settled_flag === 1 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Settled">SETL</span>
-          )}
-          {row.designated_ineligible_flag === 1 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Designated Ineligible">DESIG</span>
-          )}
-          {row.withdrawn_receivable_flag === 1 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Withdrawn Receivable">WDN</span>
-          )}
-          {row.asset_return_flag === 1 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Asset Return">RET</span>
-          )}
-          {/* Eligibility */}
-          {row.eligible_receivable_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Ineligible Receivable">INEL</span>
-          )}
-          {row.exception_receivable_flag === 1 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Exception Receivable">EXC</span>
-          )}
-          {/* Score fails */}
-          {row.transunion_score_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="TU Score Fail">TU✗</span>
-          )}
-          {row.raylo_score_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Raylo Score Fail">RS✗</span>
-          )}
-          {/* Rule fails */}
-          {row.not_defaulted_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Defaulted">DEF</span>
-          )}
-          {row.max_original_term_36_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Term > 36 months">T&gt;36</span>
-          )}
-          {row.eligible_equipment_type_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Ineligible Equipment Type">EQ✗</span>
-          )}
-          {row.qualifying_equipment_type_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Non-Qualifying Equipment">QEQ✗</span>
-          )}
-          {row.not_greater_than_2_pia_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Over 2 PIAs">&gt;2P</span>
-          )}
-          {row.origination_balance_max_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Origination Balance Max">OBM✗</span>
-          )}
-          {row.not_an_employee_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Is Employee">EMP</span>
-          )}
-          {row.rgl_own_book_perch_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Non-RGL / Perch">RGL✗</span>
-          )}
-          {row.eligible_fpc_provider_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Ineligible FPC Provider">FPC✗</span>
-          )}
-          {row.eligible_ltd_company_flag === 0 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Ineligible Ltd Company">LTD✗</span>
-          )}
-          {row.mandatory_fpa_notification_flag === 1 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Mandatory FPA Notification">FPA</span>
-          )}
-          {row.non_remediated_nosias_flag === 1 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Non-Remediated NOSIAS">NOS</span>
-          )}
-          {row.deceased_flag === 1 && (
-            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Deceased">DEC</span>
+          {/* Render a badge for every failing flag from FLAG_DEFS */}
+          {FLAG_DEFS.map((def) =>
+            rowFailsFlag(row, def) ? (
+              <span
+                key={def.key as string}
+                className={`inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium ${def.badgeStyle}`}
+                title={def.label}
+              >
+                {def.badge}
+              </span>
+            ) : null
           )}
         </div>
       </td>
