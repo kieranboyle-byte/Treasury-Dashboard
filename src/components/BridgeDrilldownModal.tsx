@@ -359,25 +359,36 @@ export default function BridgeDrilldownModal({
     [data, sortField, sortDir]
   );
 
-  const filteredRows = useMemo(
+  // baseRows: applies asset/merchant/funder/elig filters but NOT the exclusive filter
+  // This is what the Eligibility Summary tab always shows (full population per filter)
+  const baseRows = useMemo(
     () => sortedRows.filter((row) => {
       if (filterAsset !== "all" && row.asset_category !== filterAsset) return false;
       if (filterMerchant !== "all" && row.merchant_name !== filterMerchant) return false;
       if (filterFunder !== "all" && row.current_funder_name !== filterFunder) return false;
       if (!applyEligFilter(row, filterElig)) return false;
-      // Exclusive mode: row must fail ONLY the specified flag
-      if (exclusiveDef !== null) {
-        if (!rowFailsFlag(row, exclusiveDef)) return false;
-        if (FLAG_DEFS.some((d) => d.key !== exclusiveDef.key && rowFailsFlag(row, d))) return false;
-      }
       return true;
     }),
-    [sortedRows, filterAsset, filterMerchant, filterFunder, filterElig, exclusiveDef]
+    [sortedRows, filterAsset, filterMerchant, filterFunder, filterElig]
   );
 
+  // filteredRows: also applies exclusive filter (used for Agreements tab)
+  const filteredRows = useMemo(
+    () => {
+      if (exclusiveDef === null) return baseRows;
+      return baseRows.filter((row) => {
+        if (!rowFailsFlag(row, exclusiveDef)) return false;
+        if (FLAG_DEFS.some((d) => d.key !== exclusiveDef.key && rowFailsFlag(row, d))) return false;
+        return true;
+      });
+    },
+    [baseRows, exclusiveDef]
+  );
+
+  // Summary always computed from baseRows so it stays stable when exclusive mode is active
   const eligibilitySummary = useMemo(
-    () => filteredRows.length > 0 ? buildEligibilitySummary(filteredRows) : [],
-    [filteredRows]
+    () => baseRows.length > 0 ? buildEligibilitySummary(baseRows) : [],
+    [baseRows]
   );
 
   const totalPages = Math.ceil(filteredRows.length / PAGE_SIZE);
@@ -440,10 +451,6 @@ export default function BridgeDrilldownModal({
           <div className="flex items-center gap-2">
             {data && data.rows.length > 0 && (
               <>
-                <div className="flex items-center gap-1 mr-2">
-                  <button onClick={() => setViewMode("agreements")} className={`${btnBase} ${viewMode === "agreements" ? btnActive : btnInactive}`}>Agreements</button>
-                  <button onClick={() => setViewMode("summary")} className={`${btnBase} ${viewMode === "summary" ? btnActive : btnInactive}`}>Eligibility Summary</button>
-                </div>
                 <button
                   onClick={() => setShowLegend((v) => !v)}
                   className={`px-2.5 py-1.5 text-xs font-bold rounded border transition-colors ${showLegend ? "bg-slate-600 border-slate-500 text-white" : "bg-slate-800 border-slate-600 text-slate-400 hover:text-slate-200"}`}
@@ -461,6 +468,42 @@ export default function BridgeDrilldownModal({
             <button onClick={onClose} aria-label="Close drilldown" className="text-slate-500 hover:text-slate-300 text-2xl leading-none ml-1">&times;</button>
           </div>
         </div>
+
+        {/* Tab bar — prominent, full-width */}
+        {data && data.rows.length > 0 && (
+          <div className="flex border-b border-slate-700 bg-slate-900">
+            <button
+              onClick={() => setViewMode("agreements")}
+              className={`px-6 py-3 text-sm font-semibold border-b-2 transition-colors ${
+                viewMode === "agreements"
+                  ? "border-blue-500 text-blue-400 bg-slate-800/40"
+                  : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/20"
+              }`}
+            >
+              📋 Agreements
+              {filteredRows.length !== (data?.totalCount ?? 0) && (
+                <span className="ml-2 px-1.5 py-0.5 rounded-full text-[10px] bg-blue-900/50 text-blue-300">
+                  {filteredRows.length.toLocaleString()}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setViewMode("summary")}
+              className={`px-6 py-3 text-sm font-semibold border-b-2 transition-colors ${
+                viewMode === "summary"
+                  ? "border-violet-500 text-violet-400 bg-slate-800/40"
+                  : "border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/20"
+              }`}
+            >
+              📊 Eligibility Summary
+              {eligibilitySummary.length > 0 && (
+                <span className="ml-2 px-1.5 py-0.5 rounded-full text-[10px] bg-violet-900/50 text-violet-300">
+                  {eligibilitySummary.length} criteria
+                </span>
+              )}
+            </button>
+          </div>
+        )}
 
         {/* Flag Legend Panel */}
         {showLegend && (
@@ -578,8 +621,10 @@ export default function BridgeDrilldownModal({
                   <button onClick={resetAllFilters} className="text-xs text-slate-500 hover:text-slate-300 underline ml-1">Reset all</button>
                 )}
                 <span className="ml-auto text-xs text-slate-500">
-                  {hasFilters
-                    ? `Showing ${filteredRows.length.toLocaleString()} of ${data.totalCount.toLocaleString()} agreements`
+                  {exclusiveDef
+                    ? `${filteredRows.length.toLocaleString()} exclusive of ${baseRows.length.toLocaleString()} agreements`
+                    : hasFilters
+                    ? `${baseRows.length.toLocaleString()} of ${data.totalCount.toLocaleString()} agreements`
                     : `${data.totalCount.toLocaleString()} agreements`}
                 </span>
               </div>
@@ -646,8 +691,8 @@ export default function BridgeDrilldownModal({
                         <tr>
                           <th className="px-3 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Criterion</th>
                           <th className="px-3 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Badge</th>
-                          <th className="px-3 py-2 text-right font-medium text-blue-400 uppercase tracking-wider whitespace-nowrap"># All</th>
-                          <th className="px-3 py-2 text-right font-medium text-violet-400 uppercase tracking-wider whitespace-nowrap"># Excl.</th>
+                          <th className="px-3 py-2 text-center font-medium text-blue-400 uppercase tracking-wider whitespace-nowrap">All ↗</th>
+                          <th className="px-3 py-2 text-center font-medium text-violet-400 uppercase tracking-wider whitespace-nowrap">Excl. only ↗</th>
                           <th className="px-3 py-2 text-right font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">Principal (All)</th>
                           <th className="px-3 py-2 text-right font-medium text-violet-400 uppercase tracking-wider whitespace-nowrap">Principal (Excl.)</th>
                           <th className="px-3 py-2 text-right font-medium text-amber-400 uppercase tracking-wider whitespace-nowrap">Net Δ BBL (All)</th>
@@ -664,28 +709,28 @@ export default function BridgeDrilldownModal({
                             <td className="px-3 py-2 whitespace-nowrap">
                               <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium ${row.def.badgeStyle}`}>{row.def.badge}</span>
                             </td>
-                            {/* All count — clickable */}
-                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                            {/* All count — clickable pill button */}
+                            <td className="px-3 py-2 text-center whitespace-nowrap">
                               <button
                                 onClick={() => drillIntoAll(row.def)}
-                                className="tabular-nums text-blue-400 hover:text-blue-200 hover:underline font-medium"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-900/40 text-blue-300 border border-blue-700 hover:bg-blue-800/60 hover:text-white transition-colors tabular-nums"
                                 title={`View all ${row.count} agreements failing ${row.def.label}`}
                               >
-                                {row.count.toLocaleString()} →
+                                {row.count.toLocaleString()} <span className="text-[10px]">↗</span>
                               </button>
                             </td>
-                            {/* Exclusive count — clickable */}
-                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                            {/* Exclusive count — clickable pill button */}
+                            <td className="px-3 py-2 text-center whitespace-nowrap">
                               {row.exclusiveCount > 0 ? (
                                 <button
                                   onClick={() => drillIntoExclusive(row.def)}
-                                  className="tabular-nums text-violet-400 hover:text-violet-200 hover:underline font-medium"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-violet-900/40 text-violet-300 border border-violet-700 hover:bg-violet-800/60 hover:text-white transition-colors tabular-nums"
                                   title={`View ${row.exclusiveCount} agreements failing ONLY ${row.def.label}`}
                                 >
-                                  {row.exclusiveCount.toLocaleString()} →
+                                  {row.exclusiveCount.toLocaleString()} <span className="text-[10px]">↗</span>
                                 </button>
                               ) : (
-                                <span className="text-slate-600 tabular-nums">0</span>
+                                <span className="text-slate-600 tabular-nums text-xs">—</span>
                               )}
                             </td>
                             <td className="px-3 py-2 text-right tabular-nums text-slate-300">{formatCurrencyDecimal(row.totalPrincipal)}</td>
@@ -710,7 +755,7 @@ export default function BridgeDrilldownModal({
                           <td className="px-3 py-2 text-right text-xs text-slate-400">—</td>
                           <td className="px-3 py-2 text-right text-xs text-slate-400">—</td>
                           <td className="px-3 py-2 text-right text-xs font-medium text-amber-400 tabular-nums">
-                            {(() => { const t = filteredRows.reduce((s, r) => s + r.bbl_change, 0); return `${t >= 0 ? "+" : ""}${formatCurrencyDecimal(t)}`; })()}
+                            {(() => { const t = baseRows.reduce((s, r) => s + r.bbl_change, 0); return `${t >= 0 ? "+" : ""}${formatCurrencyDecimal(t)}`; })()}
                           </td>
                           <td colSpan={4} />
                         </tr>
