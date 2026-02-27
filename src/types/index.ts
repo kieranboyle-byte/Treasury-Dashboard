@@ -354,3 +354,35 @@ export type {
   ForecastTrainingDataResponse,
   ForecastAccuracyRow,
 } from "@/lib/forecast-types";
+
+// ─── Monthly BBL Bridge ────────────────────────────────────────────────────────
+
+export interface MonthlyBridgeRow {
+  /** Calendar month, e.g. "2025-03" */
+  month_key: string;
+  bridge_category: string;
+  agreement_count: number;
+  /** Net BBL change for this category in this month */
+  bbl_change: number;
+  opening_bbl_contribution: number;
+  closing_bbl_contribution: number;
+}
+
+export interface MonthlyBridgeTotals {
+  /** Calendar month, e.g. "2025-03" */
+  month_key: string;
+  /** Actual PPR snapshot date used as month-end, e.g. "2025-03-31" */
+  snap_date: string;
+  /** Previous month's snap_date (= date1 for drilldown) */
+  prev_snap_date: string;
+  /** Sum of all agreements' BBL at prev month-end */
+  opening_bbl: number;
+  /** Sum of all agreements' BBL at this month-end */
+  closing_bbl: number;
+}
+
+export interface MonthlyBridgeResponse {
+  rows: MonthlyBridgeRow[];
+  /** One entry per calendar month, sorted ascending */
+  totals: MonthlyBridgeTotals[];
+}

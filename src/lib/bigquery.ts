@@ -1803,6 +1803,230 @@ export async function queryDecompositionDrilldown(
   }));
 }
 
+// ─── Monthly BBL Bridge ────────────────────────────────────────────────────────
+
+export async function queryMonthlyBridge(): Promise<{
+  rows: import("@/types").MonthlyBridgeRow[];
+  totals: import("@/types").MonthlyBridgeTotals[];
+}> {
+  const sql = `
+    WITH
+    -- Last available snapshot date per calendar month
+    month_ends AS (
+      SELECT
+        FORMAT_DATE('%Y-%m', _snapshot_date) AS month_key,
+        MAX(_snapshot_date)                  AS snap_date
+      FROM ${PPR_TABLE}
+      GROUP BY 1
+    ),
+    -- Each month paired with the previous month's snap_date (for comparison)
+    month_pairs AS (
+      SELECT
+        curr.month_key,
+        curr.snap_date AS date2,
+        prev.snap_date AS date1
+      FROM month_ends curr
+      LEFT JOIN month_ends prev
+        ON prev.month_key = FORMAT_DATE('%Y-%m',
+             DATE_SUB(DATE_TRUNC(DATE(CONCAT(curr.month_key, '-01')), MONTH), INTERVAL 1 MONTH))
+      WHERE prev.snap_date IS NOT NULL
+    ),
+    -- d1: previous month-end snapshot (opening position)
+    d1 AS (
+      SELECT
+        p.agreement_number,
+        p.agreement_started_date,
+        p.settled_date,
+        p.advance_rate,
+        p.for_business,
+        p.non_enrolment_exclusion_flag,
+        ROUND(
+          COALESCE(p.borrowing_base_limit_retained_receivables, 0)
+        + COALESCE(p.borrowing_base_limit_assetco_receivables, 0), 2) AS bbl,
+        mp.month_key
+      FROM ${PPR_TABLE} p
+      JOIN month_pairs mp ON p._snapshot_date = mp.date1
+    ),
+    -- d2: current month-end snapshot (closing position)
+    d2 AS (
+      SELECT
+        p.agreement_number,
+        p.agreement_started_date,
+        p.settled_date,
+        p.advance_rate,
+        p.for_business,
+        p.non_enrolment_exclusion_flag,
+        ROUND(
+          COALESCE(p.borrowing_base_limit_retained_receivables, 0)
+        + COALESCE(p.borrowing_base_limit_assetco_receivables, 0), 2) AS bbl,
+        mp.month_key,
+        mp.date1,
+        mp.date2
+      FROM ${PPR_TABLE} p
+      JOIN month_pairs mp ON p._snapshot_date = mp.date2
+    ),
+    -- FULL OUTER JOIN across consecutive month-end snapshots
+    combined AS (
+      SELECT
+        COALESCE(d2.month_key,            d1.month_key)            AS month_key,
+        COALESCE(d2.date1,                d1.month_key)            AS date1_str,
+        d2.date2,
+        d1.agreement_number IS NOT NULL                            AS d1_present,
+        d2.agreement_number IS NOT NULL                            AS d2_present,
+        COALESCE(d2.agreement_started_date, d1.agreement_started_date) AS agreement_started_date,
+        d2.settled_date   AS settled_d2,
+        d1.settled_date   AS settled_d1,
+        COALESCE(d2.for_business,           d1.for_business)       AS for_business,
+        COALESCE(d2.non_enrolment_exclusion_flag,
+                 d1.non_enrolment_exclusion_flag, 0)               AS nee_flag,
+        COALESCE(d1.advance_rate, 0)                               AS ar1,
+        COALESCE(d2.advance_rate, 0)                               AS ar2,
+        COALESCE(d1.bbl, 0)                                        AS old_bbl,
+        COALESCE(d2.bbl, 0)                                        AS new_bbl
+      FROM d2
+      FULL OUTER JOIN d1
+        ON  d1.agreement_number = d2.agreement_number
+        AND d1.month_key        = d2.month_key
+    ),
+    -- Classify each agreement's movement using the same logic as queryBridge
+    categorised AS (
+      SELECT
+        month_key,
+        date1_str,
+        date2,
+        old_bbl,
+        new_bbl,
+        new_bbl - old_bbl AS bbl_change,
+        CASE
+          -- New agreement (not in d1), started this period, not settled, fully fundable
+          WHEN NOT d1_present AND agreement_started_date >= date1_str AND settled_d2 IS NULL AND ar2 = 1
+            THEN 'Origination - Eligible'
+          -- New, ineligible, SME
+          WHEN NOT d1_present AND agreement_started_date >= date1_str AND settled_d2 IS NULL AND ar2 = 0 AND for_business = TRUE
+            THEN 'Ineligible Origination - SME'
+          -- New, ineligible, consumer but non-enrolment exclusion
+          WHEN NOT d1_present AND agreement_started_date >= date1_str AND settled_d2 IS NULL AND ar2 = 0
+               AND (for_business IS FALSE OR for_business IS NULL) AND nee_flag = 0
+            THEN 'Ineligible Origination - Non-SME Mandatory Enrolment'
+          -- New, ineligible, other
+          WHEN NOT d1_present AND agreement_started_date >= date1_str AND settled_d2 IS NULL AND ar2 = 0
+            THEN 'Ineligible Origination - Other'
+          -- New but already settled (cooling-off)
+          WHEN NOT d1_present AND agreement_started_date >= date1_str AND settled_d2 IS NOT NULL
+            THEN 'Cooling-off Cancellation'
+          -- Backbook agreement that appeared (newly eligible)
+          WHEN NOT d1_present AND agreement_started_date < date1_str AND ar2 = 1
+            THEN 'Newly Eligible'
+          WHEN NOT d1_present AND agreement_started_date < date1_str
+            THEN 'Newly Eligible - Ineligible'
+          -- Existing agreement that settled this month (backbook)
+          WHEN d1_present AND settled_d1 IS NULL AND settled_d2 IS NOT NULL AND agreement_started_date < date1_str
+            THEN 'Other Cancellation'
+          -- Existing origination-month agreement that settled (cooling-off)
+          WHEN d1_present AND settled_d1 IS NULL AND settled_d2 IS NOT NULL AND agreement_started_date >= date1_str
+            THEN 'Cooling-off Cancellation'
+          -- Cure where settled_date was removed
+          WHEN d1_present AND settled_d2 IS NULL AND ar2 > ar1 AND settled_d1 IS NOT NULL
+            THEN 'Cure - Settled Date Removal'
+          -- Advance rate improved (cure)
+          WHEN d1_present AND settled_d2 IS NULL AND ar2 > ar1
+            THEN 'Cure'
+          -- Advance rate worsened (default / became ineligible)
+          WHEN d1_present AND settled_d2 IS NULL AND ar2 < ar1
+            THEN 'Increase in Ineligibles'
+          -- Stable backbook agreement (amortisation)
+          WHEN d1_present AND settled_d1 IS NULL AND settled_d2 IS NULL
+               AND ROUND(ar1, 4) = ROUND(ar2, 4) AND agreement_started_date < date1_str
+            THEN 'Amortisation Backbook'
+          -- Stable origination-month agreement (amortisation)
+          WHEN d1_present AND settled_d1 IS NULL AND settled_d2 IS NULL
+               AND ROUND(ar1, 4) = ROUND(ar2, 4) AND agreement_started_date >= date1_str
+            THEN 'Amortisation Month N'
+          ELSE 'No Movement'
+        END AS bridge_category
+      FROM combined
+    )
+    -- ── Movement rows (one per month × category, excluding No Movement)
+    SELECT
+      month_key,
+      bridge_category,
+      COUNT(*)                           AS agreement_count,
+      ROUND(SUM(bbl_change), 2)         AS bbl_change,
+      ROUND(SUM(old_bbl), 2)            AS opening_bbl_contribution,
+      ROUND(SUM(new_bbl), 2)            AS closing_bbl_contribution
+    FROM categorised
+    WHERE bridge_category != 'No Movement'
+    GROUP BY 1, 2
+
+    UNION ALL
+
+    -- ── Sentinel rows for opening/closing BBL totals (ALL agreements, incl. No Movement)
+    SELECT month_key, '_opening_bbl', 0, 0, ROUND(SUM(old_bbl), 2), 0 FROM categorised GROUP BY 1
+    UNION ALL
+    SELECT month_key, '_closing_bbl', 0, 0, 0, ROUND(SUM(new_bbl), 2) FROM categorised GROUP BY 1
+
+    ORDER BY month_key, bridge_category
+  `;
+
+  // Second query: snap_date and prev_snap_date per month for drilldown wiring
+  const pairsSql = `
+    WITH month_ends AS (
+      SELECT FORMAT_DATE('%Y-%m', _snapshot_date) AS month_key, MAX(_snapshot_date) AS snap_date
+      FROM ${PPR_TABLE} GROUP BY 1
+    )
+    SELECT
+      curr.month_key,
+      curr.snap_date,
+      prev.snap_date AS prev_snap_date
+    FROM month_ends curr
+    LEFT JOIN month_ends prev
+      ON prev.month_key = FORMAT_DATE('%Y-%m',
+           DATE_SUB(DATE_TRUNC(DATE(CONCAT(curr.month_key, '-01')), MONTH), INTERVAL 1 MONTH))
+    WHERE prev.snap_date IS NOT NULL
+    ORDER BY curr.month_key
+  `;
+
+  const [rawRows, pairsRows] = await Promise.all([
+    runQuery<Record<string, unknown>>(sql),
+    runQuery<Record<string, unknown>>(pairsSql),
+  ]);
+
+  // Separate movement rows from sentinel totals
+  const movementRows = rawRows.filter(
+    (r) => r.bridge_category !== "_opening_bbl" && r.bridge_category !== "_closing_bbl"
+  );
+  const openingByMonth: Record<string, number> = {};
+  const closingByMonth: Record<string, number> = {};
+  for (const r of rawRows) {
+    if (r.bridge_category === "_opening_bbl")
+      openingByMonth[String(r.month_key)] = toNumber(r.opening_bbl_contribution);
+    if (r.bridge_category === "_closing_bbl")
+      closingByMonth[String(r.month_key)] = toNumber(r.closing_bbl_contribution);
+  }
+
+  const rows: import("@/types").MonthlyBridgeRow[] = movementRows.map((r) => ({
+    month_key: String(r.month_key),
+    bridge_category: String(r.bridge_category),
+    agreement_count: toNumber(r.agreement_count),
+    bbl_change: toNumber(r.bbl_change),
+    opening_bbl_contribution: toNumber(r.opening_bbl_contribution),
+    closing_bbl_contribution: toNumber(r.closing_bbl_contribution),
+  }));
+
+  const totals: import("@/types").MonthlyBridgeTotals[] = pairsRows.map((r) => {
+    const mk = String(r.month_key);
+    return {
+      month_key: mk,
+      snap_date: formatDate(r.snap_date),
+      prev_snap_date: formatDate(r.prev_snap_date),
+      opening_bbl: openingByMonth[mk] ?? 0,
+      closing_bbl: closingByMonth[mk] ?? 0,
+    };
+  });
+
+  return { rows, totals };
+}
+
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
 /** BQ returns NUMERIC as strings and DATE as { value: "YYYY-MM-DD" }. Normalise. */
