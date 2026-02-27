@@ -893,13 +893,13 @@ export default function BridgeDrilldownModal({
                       <tfoot className="border-t border-slate-600 bg-slate-800/50">
                         <tr>
                           <td colSpan={2} className="px-3 py-2 text-xs text-slate-400 font-medium">
-                            {eligibilitySummary.length} criteria with at least one failing agreement
+                            Actual net movement ({eligibilitySummary.length} criteria active — rows overlap, column sums will exceed total)
                           </td>
                           <td className="px-3 py-2 text-right text-xs text-slate-400">—</td>
                           <td className="px-3 py-2 text-right text-xs text-slate-400">—</td>
                           <td className="px-3 py-2 text-right text-xs font-medium text-amber-400 tabular-nums">
                             {(() => {
-                              const netTotal = eligibilitySummary.reduce((s, r) => s + r.totalBblChange, 0);
+                              const netTotal = filteredRows.reduce((s, r) => s + r.bbl_change, 0);
                               return `${netTotal >= 0 ? "+" : ""}${formatCurrencyDecimal(netTotal)}`;
                             })()}
                           </td>
