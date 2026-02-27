@@ -231,8 +231,34 @@ export interface BridgeBucketRow {
   non_enrolment_exclusion_flag: number;
   asset_category: string;
   merchant_name: string;
+  current_funder_name: string;
+  loan_term_months: number | null;
   transunion_score: number | null;
   bbl_change: number;
+  // eligibility flags (from d2, or d1 if agreement exited by date2)
+  fundable_receivable_flag: number;
+  eligible_receivable_flag: number;
+  exception_receivable_flag: number;
+  transunion_score_flag: number;
+  raylo_score_flag: number;
+  not_defaulted_flag: number;
+  max_original_term_36_flag: number;
+  eligible_equipment_type_flag: number;
+  // additional PPR eligibility flags
+  is_settled_flag: number;
+  rgl_own_book_perch_flag: number;
+  not_greater_than_2_pia_flag: number;
+  qualifying_equipment_type_flag: number;
+  mandatory_fpa_notification_flag: number;
+  origination_balance_max_flag: number;
+  not_an_employee_flag: number;
+  non_remediated_nosias_flag: number;
+  deceased_flag: number;
+  eligible_fpc_provider_flag: number;
+  eligible_ltd_company_flag: number;
+  asset_return_flag: number;
+  withdrawn_receivable_flag: number;
+  designated_ineligible_flag: number;
 }
 
 export interface BridgeDrilldownResponse {

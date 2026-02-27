@@ -27,6 +27,38 @@ type SortField =
   | "d2_advance_rate";
 type SortDir = "asc" | "desc";
 
+type EligFilter =
+  | "all"
+  // status
+  | "fundable"
+  | "not_fundable"
+  | "eligible"
+  | "not_eligible"
+  | "exception"
+  // score checks
+  | "tu_fail"
+  | "raylo_fail"
+  // eligibility rule fails (flag=0 means fail)
+  | "defaulted"
+  | "term_over_36"
+  | "ineligible_equip"
+  | "qualifying_equip"
+  | "over_2_pia"
+  | "balance_max"
+  | "is_employee"
+  | "not_rgl_perch"
+  | "ineligible_fpc"
+  | "ineligible_ltd"
+  // exception / problem flags (flag=1 means problem)
+  | "settled"
+  | "nee"
+  | "mandatory_fpa"
+  | "nosias"
+  | "deceased"
+  | "asset_return"
+  | "withdrawn"
+  | "designated_inel";
+
 const PAGE_SIZE = 50;
 
 function formatAR(val: number): string {
@@ -47,6 +79,41 @@ function formatDate(dateStr: string): string {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit" });
 }
 
+function applyEligFilter(row: BridgeBucketRow, filter: EligFilter): boolean {
+  switch (filter) {
+    // status
+    case "fundable":          return row.fundable_receivable_flag === 1;
+    case "not_fundable":      return row.fundable_receivable_flag === 0;
+    case "eligible":          return row.eligible_receivable_flag === 1;
+    case "not_eligible":      return row.eligible_receivable_flag === 0;
+    case "exception":         return row.exception_receivable_flag === 1;
+    // score checks
+    case "tu_fail":           return row.transunion_score_flag === 0;
+    case "raylo_fail":        return row.raylo_score_flag === 0;
+    // eligibility rule fails (0 = fail)
+    case "defaulted":         return row.not_defaulted_flag === 0;
+    case "term_over_36":      return row.max_original_term_36_flag === 0;
+    case "ineligible_equip":  return row.eligible_equipment_type_flag === 0;
+    case "qualifying_equip":  return row.qualifying_equipment_type_flag === 0;
+    case "over_2_pia":        return row.not_greater_than_2_pia_flag === 0;
+    case "balance_max":       return row.origination_balance_max_flag === 0;
+    case "is_employee":       return row.not_an_employee_flag === 0;
+    case "not_rgl_perch":     return row.rgl_own_book_perch_flag === 0;
+    case "ineligible_fpc":    return row.eligible_fpc_provider_flag === 0;
+    case "ineligible_ltd":    return row.eligible_ltd_company_flag === 0;
+    // problem flags (1 = problem)
+    case "settled":           return row.is_settled_flag === 1;
+    case "nee":               return row.non_enrolment_exclusion_flag === 1;
+    case "mandatory_fpa":     return row.mandatory_fpa_notification_flag === 1;
+    case "nosias":            return row.non_remediated_nosias_flag === 1;
+    case "deceased":          return row.deceased_flag === 1;
+    case "asset_return":      return row.asset_return_flag === 1;
+    case "withdrawn":         return row.withdrawn_receivable_flag === 1;
+    case "designated_inel":   return row.designated_ineligible_flag === 1;
+    default:                  return true;
+  }
+}
+
 export default function BridgeDrilldownModal({
   sort,
   bucketName,
@@ -60,6 +127,13 @@ export default function BridgeDrilldownModal({
   const [sortField, setSortField] = useState<SortField>("bbl_change");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [page, setPage] = useState(0);
+
+  // Filters
+  const [filterAsset, setFilterAsset] = useState("all");
+  const [filterMerchant, setFilterMerchant] = useState("all");
+  const [filterFunder, setFilterFunder] = useState("all");
+  const [filterElig, setFilterElig] = useState<EligFilter>("all");
+
   const focusTrapRef = useFocusTrap<HTMLDivElement>();
   useEscapeKey(onClose);
 
@@ -94,6 +168,9 @@ export default function BridgeDrilldownModal({
     return () => controller.abort();
   }, [doFetch]);
 
+  // Reset page when filters change
+  useEffect(() => { setPage(0); }, [filterAsset, filterMerchant, filterFunder, filterElig]);
+
   const handleSort = (field: SortField) => {
     if (field === sortField) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"));
@@ -103,6 +180,22 @@ export default function BridgeDrilldownModal({
     }
     setPage(0);
   };
+
+  // Distinct options for dropdowns (derived from data)
+  const assetOptions = useMemo(() => {
+    if (!data) return [];
+    return Array.from(new Set(data.rows.map((r) => r.asset_category).filter(Boolean))).sort();
+  }, [data]);
+
+  const merchantOptions = useMemo(() => {
+    if (!data) return [];
+    return Array.from(new Set(data.rows.map((r) => r.merchant_name).filter(Boolean))).sort();
+  }, [data]);
+
+  const funderOptions = useMemo(() => {
+    if (!data) return [];
+    return Array.from(new Set(data.rows.map((r) => r.current_funder_name).filter(Boolean))).sort();
+  }, [data]);
 
   const sortedRows = useMemo(
     () =>
@@ -126,8 +219,20 @@ export default function BridgeDrilldownModal({
     [data, sortField, sortDir]
   );
 
-  const totalPages = Math.ceil(sortedRows.length / PAGE_SIZE);
-  const pagedRows = sortedRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const filteredRows = useMemo(
+    () =>
+      sortedRows.filter((row) => {
+        if (filterAsset !== "all" && row.asset_category !== filterAsset) return false;
+        if (filterMerchant !== "all" && row.merchant_name !== filterMerchant) return false;
+        if (filterFunder !== "all" && row.current_funder_name !== filterFunder) return false;
+        if (!applyEligFilter(row, filterElig)) return false;
+        return true;
+      }),
+    [sortedRows, filterAsset, filterMerchant, filterFunder, filterElig]
+  );
+
+  const totalPages = Math.ceil(filteredRows.length / PAGE_SIZE);
+  const pagedRows = filteredRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   const handleExportCSV = () => {
     const params = new URLSearchParams({ date1, date2, sort: String(sort), format: "csv" });
@@ -136,6 +241,10 @@ export default function BridgeDrilldownModal({
 
   const sortArrow = (field: SortField) =>
     sortField === field ? (sortDir === "asc" ? " \u25B2" : " \u25BC") : "";
+
+  const hasFilters = filterAsset !== "all" || filterMerchant !== "all" || filterFunder !== "all" || filterElig !== "all";
+
+  const selectClass = "bg-slate-800 border border-slate-600 text-slate-200 text-xs rounded px-2 py-1 focus:outline-none focus:border-slate-400";
 
   return (
     <ModalPortal>
@@ -184,6 +293,91 @@ export default function BridgeDrilldownModal({
             </div>
           ) : data && data.rows.length > 0 ? (
             <>
+              {/* Filter bar */}
+              <div className="flex flex-wrap items-center gap-2 mb-3 pb-3 border-b border-slate-700">
+                {/* Asset */}
+                <div className="flex items-center gap-1">
+                  <span className="text-xs text-slate-500 uppercase tracking-wide">Asset</span>
+                  <select value={filterAsset} onChange={(e) => setFilterAsset(e.target.value)} className={selectClass}>
+                    <option value="all">All</option>
+                    {assetOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                </div>
+                {/* Merchant */}
+                <div className="flex items-center gap-1">
+                  <span className="text-xs text-slate-500 uppercase tracking-wide">Merchant</span>
+                  <select value={filterMerchant} onChange={(e) => setFilterMerchant(e.target.value)} className={selectClass}>
+                    <option value="all">All</option>
+                    {merchantOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                </div>
+                {/* Funder */}
+                {funderOptions.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-xs text-slate-500 uppercase tracking-wide">Funder</span>
+                    <select value={filterFunder} onChange={(e) => setFilterFunder(e.target.value)} className={selectClass}>
+                      <option value="all">All</option>
+                      {funderOptions.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </div>
+                )}
+                {/* Eligibility */}
+                <div className="flex items-center gap-1">
+                  <span className="text-xs text-slate-500 uppercase tracking-wide">Eligibility</span>
+                  <select value={filterElig} onChange={(e) => setFilterElig(e.target.value as EligFilter)} className={selectClass}>
+                    <option value="all">All</option>
+                    <optgroup label="── Status ──">
+                      <option value="fundable">Fundable</option>
+                      <option value="not_fundable">Not Fundable</option>
+                      <option value="eligible">Eligible</option>
+                      <option value="not_eligible">Not Eligible</option>
+                      <option value="exception">Exception Receivable</option>
+                    </optgroup>
+                    <optgroup label="── Score Checks ──">
+                      <option value="tu_fail">TU Score Fail</option>
+                      <option value="raylo_fail">Raylo Score Fail</option>
+                    </optgroup>
+                    <optgroup label="── Eligibility Rule Fails ──">
+                      <option value="defaulted">Defaulted</option>
+                      <option value="term_over_36">Term &gt; 36m</option>
+                      <option value="ineligible_equip">Ineligible Equipment</option>
+                      <option value="qualifying_equip">Non-Qualifying Equipment</option>
+                      <option value="over_2_pia">Over 2 PIAs</option>
+                      <option value="balance_max">Origination Balance Max</option>
+                      <option value="is_employee">Is Employee</option>
+                      <option value="not_rgl_perch">Non-RGL / Perch</option>
+                      <option value="ineligible_fpc">Ineligible FPC Provider</option>
+                      <option value="ineligible_ltd">Ineligible Ltd Company</option>
+                    </optgroup>
+                    <optgroup label="── Exception / Problem Flags ──">
+                      <option value="settled">Settled</option>
+                      <option value="nee">Non-Enrolment Exclusion</option>
+                      <option value="mandatory_fpa">Mandatory FPA Notification</option>
+                      <option value="nosias">Non-Remediated NOSIAS</option>
+                      <option value="deceased">Deceased</option>
+                      <option value="asset_return">Asset Return</option>
+                      <option value="withdrawn">Withdrawn Receivable</option>
+                      <option value="designated_inel">Designated Ineligible</option>
+                    </optgroup>
+                  </select>
+                </div>
+                {/* Reset */}
+                {hasFilters && (
+                  <button
+                    onClick={() => { setFilterAsset("all"); setFilterMerchant("all"); setFilterFunder("all"); setFilterElig("all"); }}
+                    className="text-xs text-slate-500 hover:text-slate-300 underline ml-1"
+                  >
+                    Reset filters
+                  </button>
+                )}
+                {/* Count */}
+                <span className="ml-auto text-xs text-slate-500">
+                  {hasFilters
+                    ? `Showing ${filteredRows.length.toLocaleString()} of ${data.totalCount.toLocaleString()} agreements`
+                    : `${data.totalCount.toLocaleString()} agreements`}
+                </span>
+              </div>
+
               <div className="overflow-x-auto">
                 <table className="min-w-full divide-y divide-slate-700 text-xs">
                   <thead className="bg-slate-800">
@@ -205,6 +399,12 @@ export default function BridgeDrilldownModal({
                       </th>
                       <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
                         Merchant
+                      </th>
+                      <th className="px-2 py-2 text-left font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
+                        Funder
+                      </th>
+                      <th className="px-2 py-2 text-center font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
+                        Term
                       </th>
                       <th className="px-2 py-2 text-right font-medium text-slate-400 uppercase tracking-wider whitespace-nowrap">
                         TU Score
@@ -273,6 +473,10 @@ export default function BridgeDrilldownModal({
                 </table>
               </div>
 
+              {filteredRows.length === 0 && (
+                <p className="text-center py-8 text-slate-500 text-sm">No agreements match the selected filters.</p>
+              )}
+
               {/* Pagination */}
               {totalPages > 1 && (
                 <div className="flex items-center justify-between mt-4">
@@ -284,7 +488,7 @@ export default function BridgeDrilldownModal({
                     Previous
                   </button>
                   <span className="text-sm text-slate-100">
-                    Page {page + 1} of {totalPages} ({sortedRows.length} records)
+                    Page {page + 1} of {totalPages} ({filteredRows.length.toLocaleString()} records)
                   </span>
                   <button
                     onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
@@ -332,6 +536,12 @@ function BucketRow({ row }: { row: BridgeBucketRow }) {
       </td>
       <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap max-w-[120px] truncate">
         {row.merchant_name}
+      </td>
+      <td className="px-2 py-1.5 text-slate-300 whitespace-nowrap max-w-[100px] truncate">
+        {row.current_funder_name || "\u2014"}
+      </td>
+      <td className="px-2 py-1.5 text-center text-slate-300 whitespace-nowrap">
+        {row.loan_term_months != null ? `${row.loan_term_months}m` : "\u2014"}
       </td>
       <td className="px-2 py-1.5 text-right text-slate-300">
         {row.transunion_score ?? "\u2014"}
@@ -390,17 +600,84 @@ function BucketRow({ row }: { row: BridgeBucketRow }) {
       <td className="px-2 py-1.5 text-right text-slate-300 tabular-nums">
         {formatCurrencyDecimal(row.principal)}
       </td>
+      {/* Flags — show only active/failing flags */}
       <td className="px-2 py-1.5 text-center whitespace-nowrap">
-        {row.for_business && (
-          <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-purple-900/40 text-purple-400 mr-0.5">
-            SME
-          </span>
-        )}
-        {row.non_enrolment_exclusion_flag === 1 && (
-          <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-orange-900/40 text-orange-400">
-            NEE
-          </span>
-        )}
+        <div className="flex flex-wrap gap-0.5 justify-center">
+          {/* Classification */}
+          {row.for_business && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-purple-900/40 text-purple-400" title="SME Agreement">SME</span>
+          )}
+          {row.non_enrolment_exclusion_flag === 1 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-orange-900/40 text-orange-400" title="Non-Enrolment Exclusion">NEE</span>
+          )}
+          {/* Status flags */}
+          {row.is_settled_flag === 1 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Settled">SETL</span>
+          )}
+          {row.designated_ineligible_flag === 1 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Designated Ineligible">DESIG</span>
+          )}
+          {row.withdrawn_receivable_flag === 1 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Withdrawn Receivable">WDN</span>
+          )}
+          {row.asset_return_flag === 1 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Asset Return">RET</span>
+          )}
+          {/* Eligibility */}
+          {row.eligible_receivable_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Ineligible Receivable">INEL</span>
+          )}
+          {row.exception_receivable_flag === 1 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Exception Receivable">EXC</span>
+          )}
+          {/* Score fails */}
+          {row.transunion_score_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="TU Score Fail">TU✗</span>
+          )}
+          {row.raylo_score_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Raylo Score Fail">RS✗</span>
+          )}
+          {/* Rule fails */}
+          {row.not_defaulted_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Defaulted">DEF</span>
+          )}
+          {row.max_original_term_36_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Term > 36 months">T&gt;36</span>
+          )}
+          {row.eligible_equipment_type_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Ineligible Equipment Type">EQ✗</span>
+          )}
+          {row.qualifying_equipment_type_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Non-Qualifying Equipment">QEQ✗</span>
+          )}
+          {row.not_greater_than_2_pia_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Over 2 PIAs">&gt;2P</span>
+          )}
+          {row.origination_balance_max_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Origination Balance Max">OBM✗</span>
+          )}
+          {row.not_an_employee_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Is Employee">EMP</span>
+          )}
+          {row.rgl_own_book_perch_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Non-RGL / Perch">RGL✗</span>
+          )}
+          {row.eligible_fpc_provider_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Ineligible FPC Provider">FPC✗</span>
+          )}
+          {row.eligible_ltd_company_flag === 0 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Ineligible Ltd Company">LTD✗</span>
+          )}
+          {row.mandatory_fpa_notification_flag === 1 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-amber-900/40 text-amber-400" title="Mandatory FPA Notification">FPA</span>
+          )}
+          {row.non_remediated_nosias_flag === 1 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Non-Remediated NOSIAS">NOS</span>
+          )}
+          {row.deceased_flag === 1 && (
+            <span className="inline-flex items-center px-1 py-0.5 rounded text-[9px] font-medium bg-red-900/40 text-red-400" title="Deceased">DEC</span>
+          )}
+        </div>
       </td>
     </tr>
   );
