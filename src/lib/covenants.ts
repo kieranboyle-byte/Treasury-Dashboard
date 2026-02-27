@@ -17,7 +17,7 @@ export const COVENANTS: CovenantDef[] = [
   { code: "O", name: "SME Receivables", key: "o_pct", threshold: 10, type: "Max", denominator: "total_fundable_opb" },
   { code: "P", name: "SME TU < 585", key: "p_pct", threshold: 10, type: "Max", denominator: "sme_fundable" },
   { code: "Q", name: "SME TU < 600", key: "q_pct", threshold: 25, type: "Max", denominator: "sme_fundable" },
-  { code: "R", name: "SME TU<600 or >5 Deals", key: "r_pct", threshold: 30, type: "Max", denominator: "sme_fundable" },
+  { code: "R", name: "SME Q + S Total", key: "r_pct", threshold: 30, type: "Max", denominator: "sme_fundable" },
   { code: "S", name: "SME > 5 Deals", key: "s_pct", threshold: 10, type: "Max", denominator: "sme_fundable" },
 ];
 

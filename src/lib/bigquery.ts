@@ -139,7 +139,7 @@ export async function queryCovSummary(days: number): Promise<CovenantSnapshot[]>
     o_pct: toNumber(r.o_pct),
     p_pct: toNumber(r.p_pct),
     q_pct: toNumber(r.q_pct),
-    r_pct: toNumber(r.r_pct),
+    r_pct: toNumber(r.q_pct) + toNumber(r.s_pct), // R = Q + S (sum, not union)
     s_pct: toNumber(r.s_pct),
     bb_limit_retained: toNumber(r.bb_limit_retained),
     bb_limit_assetco: toNumber(r.bb_limit_assetco),
