@@ -15,6 +15,14 @@ git push
 
 | Hash | Description |
 |------|-------------|
+| `4acb534` | Remove Qualifying Equipment Type and Mandatory FPA Notification flags |
+| `5948a94` | Add Excl. only checkbox to Eligibility filter bar for direct exclusive drill-down |
+| `3721509` | Fix exclusive flag calculation: exclude derived summary flags |
+| `ec61e1e` | Redesign Bridge Drilldown tabs and make All/Excl drill-through buttons prominent |
+| `5c3d3b0` | Add exclusive flag drill-through to Eligibility Summary |
+| `9f529d5` | Fix Eligibility Summary footer to reconcile to actual net BBL movement |
+| `54d7877` | Add flag legend, Eligibility Summary view, and dual CSV export to Bridge Drilldown |
+| `de35ece` | Add full eligibility disaggregation to Bridge Drilldown modal |
 | `000edc5` | Covenant R = Q + S (simple sum, not union) |
 | `941a108` | Add comprehensive README for project onboarding |
 | `b28607e` | Add Dockerfile and Cloud Run deployment config |
