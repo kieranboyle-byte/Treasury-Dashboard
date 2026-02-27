@@ -136,11 +136,11 @@ export default function BridgePage() {
               : "text-slate-400 hover:bg-slate-800 hover:text-white"
           }`}
         >
-          Monthly
+          Additional
         </button>
       </div>
 
-      {/* ── Monthly Bridge view ── */}
+      {/* ── Additional (Monthly) Bridge view ── */}
       {view === "monthly" && (
         <div className="bg-slate-900 rounded-lg border border-slate-700 shadow-sm p-4">
           <MonthlyBridgeTable availableDates={availableDates} />

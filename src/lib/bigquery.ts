@@ -1843,7 +1843,8 @@ export async function queryMonthlyBridge(): Promise<{
         ROUND(
           COALESCE(p.borrowing_base_limit_retained_receivables, 0)
         + COALESCE(p.borrowing_base_limit_assetco_receivables, 0), 2) AS bbl,
-        mp.month_key
+        mp.month_key,
+        mp.date1
       FROM ${PPR_TABLE} p
       JOIN month_pairs mp ON p._snapshot_date = mp.date1
     ),
@@ -1869,7 +1870,7 @@ export async function queryMonthlyBridge(): Promise<{
     combined AS (
       SELECT
         COALESCE(d2.month_key,            d1.month_key)            AS month_key,
-        COALESCE(d2.date1,                d1.month_key)            AS date1_str,
+        COALESCE(d2.date1,                d1.date1)                AS date1_val,
         d2.date2,
         d1.agreement_number IS NOT NULL                            AS d1_present,
         d2.agreement_number IS NOT NULL                            AS d2_present,
@@ -1892,38 +1893,38 @@ export async function queryMonthlyBridge(): Promise<{
     categorised AS (
       SELECT
         month_key,
-        date1_str,
+        date1_val,
         date2,
         old_bbl,
         new_bbl,
         new_bbl - old_bbl AS bbl_change,
         CASE
           -- New agreement (not in d1), started this period, not settled, fully fundable
-          WHEN NOT d1_present AND agreement_started_date >= date1_str AND settled_d2 IS NULL AND ar2 = 1
+          WHEN NOT d1_present AND agreement_started_date >= date1_val AND settled_d2 IS NULL AND ar2 = 1
             THEN 'Origination - Eligible'
           -- New, ineligible, SME
-          WHEN NOT d1_present AND agreement_started_date >= date1_str AND settled_d2 IS NULL AND ar2 = 0 AND for_business = TRUE
+          WHEN NOT d1_present AND agreement_started_date >= date1_val AND settled_d2 IS NULL AND ar2 = 0 AND for_business = TRUE
             THEN 'Ineligible Origination - SME'
           -- New, ineligible, consumer but non-enrolment exclusion
-          WHEN NOT d1_present AND agreement_started_date >= date1_str AND settled_d2 IS NULL AND ar2 = 0
+          WHEN NOT d1_present AND agreement_started_date >= date1_val AND settled_d2 IS NULL AND ar2 = 0
                AND (for_business IS FALSE OR for_business IS NULL) AND nee_flag = 0
             THEN 'Ineligible Origination - Non-SME Mandatory Enrolment'
           -- New, ineligible, other
-          WHEN NOT d1_present AND agreement_started_date >= date1_str AND settled_d2 IS NULL AND ar2 = 0
+          WHEN NOT d1_present AND agreement_started_date >= date1_val AND settled_d2 IS NULL AND ar2 = 0
             THEN 'Ineligible Origination - Other'
           -- New but already settled (cooling-off)
-          WHEN NOT d1_present AND agreement_started_date >= date1_str AND settled_d2 IS NOT NULL
+          WHEN NOT d1_present AND agreement_started_date >= date1_val AND settled_d2 IS NOT NULL
             THEN 'Cooling-off Cancellation'
           -- Backbook agreement that appeared (newly eligible)
-          WHEN NOT d1_present AND agreement_started_date < date1_str AND ar2 = 1
+          WHEN NOT d1_present AND agreement_started_date < date1_val AND ar2 = 1
             THEN 'Newly Eligible'
-          WHEN NOT d1_present AND agreement_started_date < date1_str
+          WHEN NOT d1_present AND agreement_started_date < date1_val
             THEN 'Newly Eligible - Ineligible'
           -- Existing agreement that settled this month (backbook)
-          WHEN d1_present AND settled_d1 IS NULL AND settled_d2 IS NOT NULL AND agreement_started_date < date1_str
+          WHEN d1_present AND settled_d1 IS NULL AND settled_d2 IS NOT NULL AND agreement_started_date < date1_val
             THEN 'Other Cancellation'
           -- Existing origination-month agreement that settled (cooling-off)
-          WHEN d1_present AND settled_d1 IS NULL AND settled_d2 IS NOT NULL AND agreement_started_date >= date1_str
+          WHEN d1_present AND settled_d1 IS NULL AND settled_d2 IS NOT NULL AND agreement_started_date >= date1_val
             THEN 'Cooling-off Cancellation'
           -- Cure where settled_date was removed
           WHEN d1_present AND settled_d2 IS NULL AND ar2 > ar1 AND settled_d1 IS NOT NULL
@@ -1936,11 +1937,11 @@ export async function queryMonthlyBridge(): Promise<{
             THEN 'Increase in Ineligibles'
           -- Stable backbook agreement (amortisation)
           WHEN d1_present AND settled_d1 IS NULL AND settled_d2 IS NULL
-               AND ROUND(ar1, 4) = ROUND(ar2, 4) AND agreement_started_date < date1_str
+               AND ROUND(ar1, 4) = ROUND(ar2, 4) AND agreement_started_date < date1_val
             THEN 'Amortisation Backbook'
           -- Stable origination-month agreement (amortisation)
           WHEN d1_present AND settled_d1 IS NULL AND settled_d2 IS NULL
-               AND ROUND(ar1, 4) = ROUND(ar2, 4) AND agreement_started_date >= date1_str
+               AND ROUND(ar1, 4) = ROUND(ar2, 4) AND agreement_started_date >= date1_val
             THEN 'Amortisation Month N'
           ELSE 'No Movement'
         END AS bridge_category
