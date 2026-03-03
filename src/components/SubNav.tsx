@@ -8,6 +8,7 @@ const NAV_ITEMS = [
   { label: "Dashboard", href: "/", entities: ["quilam", "honeybear"] },
   { label: "Bridge", href: "/bridge", entities: ["quilam"] },
   { label: "Forecast", href: "/forecast", entities: ["quilam"] },
+  { label: "Analytics", href: "/analytics", entities: ["quilam"] },
   { label: "Data Quality", href: "/data-quality", entities: ["quilam"] },
   { label: "Search", href: "/search", entities: ["quilam"] },
 ];

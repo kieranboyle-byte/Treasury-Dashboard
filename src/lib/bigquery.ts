@@ -2028,6 +2028,251 @@ export async function queryMonthlyBridge(): Promise<{
   return { rows, totals };
 }
 
+// ─── PPR Analytics ─────────────────────────────────────────────────────────────
+
+export async function queryPPRAnalytics(
+  snapDate: string
+): Promise<import("@/types").PPRAnalyticsSnapshot> {
+  const W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1`;
+  const p = { snapDate };
+
+  const [tuRows, rayloRows, arrearsRows, eligRows, ineligRows, concRows, loanRows] =
+    await Promise.all([
+
+      // 1. TU score bands
+      runQuery<Record<string, unknown>>(`
+        SELECT
+          CASE
+            WHEN transunion_score < 0 OR transunion_score > 900 THEN 'N/A'
+            WHEN transunion_score < 551 THEN '< 551'
+            WHEN transunion_score < 601 THEN '551–600'
+            WHEN transunion_score < 651 THEN '601–650'
+            WHEN transunion_score < 701 THEN '651–700'
+            WHEN transunion_score < 751 THEN '701–750'
+            ELSE '751+'
+          END AS band,
+          COUNT(*) AS count,
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+        FROM ${PPR_TABLE}
+        WHERE ${W}
+        GROUP BY 1
+        ORDER BY MIN(CASE
+          WHEN transunion_score < 0 OR transunion_score > 900 THEN 0
+          WHEN transunion_score < 551 THEN 1
+          WHEN transunion_score < 601 THEN 2
+          WHEN transunion_score < 651 THEN 3
+          WHEN transunion_score < 701 THEN 4
+          WHEN transunion_score < 751 THEN 5
+          ELSE 6 END)
+      `, p),
+
+      // 2. Raylo score bands
+      runQuery<Record<string, unknown>>(`
+        SELECT
+          CASE
+            WHEN raylo_score IS NULL THEN 'No Score'
+            WHEN raylo_score < 500 THEN '< 500'
+            WHEN raylo_score < 550 THEN '500–549'
+            WHEN raylo_score < 600 THEN '550–599'
+            WHEN raylo_score < 650 THEN '600–649'
+            ELSE '650+'
+          END AS band,
+          COUNT(*) AS count,
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+        FROM ${PPR_TABLE}
+        WHERE ${W}
+        GROUP BY 1
+        ORDER BY MIN(CASE
+          WHEN raylo_score IS NULL THEN 0
+          WHEN raylo_score < 500 THEN 1
+          WHEN raylo_score < 550 THEN 2
+          WHEN raylo_score < 600 THEN 3
+          WHEN raylo_score < 650 THEN 4
+          ELSE 5 END)
+      `, p),
+
+      // 3. Arrears buckets + summary totals
+      runQuery<Record<string, unknown>>(`
+        SELECT
+          CASE
+            WHEN payments_in_arrears = 0 THEN 'Current'
+            WHEN payments_in_arrears = 1 THEN '1 Payment'
+            WHEN payments_in_arrears = 2 THEN '2 Payments'
+            ELSE '3+ Payments'
+          END AS band,
+          COUNT(*) AS count,
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+        FROM ${PPR_TABLE}
+        WHERE ${W}
+        GROUP BY 1
+        ORDER BY MIN(payments_in_arrears)
+      `, p),
+
+      // 4. Eligible / Ineligible split
+      runQuery<Record<string, unknown>>(`
+        SELECT
+          CASE WHEN eligible_receivable_flag = 1 THEN 'Eligible' ELSE 'Ineligible' END AS band,
+          COUNT(*) AS count,
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+        FROM ${PPR_TABLE}
+        WHERE ${W}
+        GROUP BY 1
+        ORDER BY 1 DESC
+      `, p),
+
+      // 5. Ineligibility reasons (flat COUNTIF — one row per flag, value = count of failures)
+      runQuery<Record<string, unknown>>(`
+        SELECT
+          COUNTIF(not_defaulted_flag = 0)            AS defaulted,
+          COUNTIF(not_greater_than_2_pia_flag = 0)   AS two_pia,
+          COUNTIF(transunion_score_flag = 0)          AS tu_score,
+          COUNTIF(raylo_score_flag = 0)               AS raylo_score,
+          COUNTIF(asset_return_flag = 0)              AS asset_return,
+          COUNTIF(is_settled_flag = 0)                AS settled,
+          COUNTIF(max_original_term_36_flag = 0)      AS term_36,
+          COUNTIF(non_remediated_nosias_flag = 0)     AS nosias,
+          COUNTIF(deceased_flag = 0)                  AS deceased,
+          COUNTIF(rgl_own_book_perch_flag = 0)        AS own_book,
+          COUNTIF(eligible_fpc_provider_flag = 0)     AS fpc_provider,
+          COUNTIF(eligible_ltd_company_flag = 0)      AS ltd_company,
+          COUNTIF(origination_balance_max_flag = 0)   AS balance_max,
+          COUNTIF(not_an_employee_flag = 0)            AS employee,
+          COUNTIF(withdrawn_receivable_flag = 1)       AS withdrawn,
+          SUM(outstanding_principal_balance)           AS total_balance,
+          COUNTIF(eligible_receivable_flag = 1)        AS eligible_count,
+          SUM(CASE WHEN eligible_receivable_flag = 1 THEN outstanding_principal_balance END) AS eligible_balance,
+          COUNTIF(payments_in_arrears = 0)             AS current_count,
+          COUNT(*)                                     AS total_count
+        FROM ${PPR_TABLE}
+        WHERE ${W}
+      `, p),
+
+      // 6. Asset category + manufacturer (two result-sets via UNION ALL with type tag)
+      runQuery<Record<string, unknown>>(`
+        SELECT 'asset' AS type, asset_category AS band,
+          COUNT(*) AS count,
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+        FROM ${PPR_TABLE} WHERE ${W}
+        GROUP BY 1, 2
+        UNION ALL
+        SELECT 'mfr' AS type, manufacturer AS band,
+          COUNT(*) AS count,
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+        FROM ${PPR_TABLE} WHERE ${W}
+        GROUP BY 1, 2
+        UNION ALL
+        SELECT 'biz' AS type,
+          CASE
+            WHEN for_business IS NOT TRUE THEN 'Consumer'
+            WHEN structure_type IN ('limited_company','limited_liability_partnership') THEN 'SME – Unregulated'
+            ELSE 'SME – Regulated'
+          END AS band,
+          COUNT(*) AS count,
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+        FROM ${PPR_TABLE} WHERE ${W}
+        GROUP BY 1, 2
+        ORDER BY type, count DESC
+      `, p),
+
+      // 7. Loan term + seasoning buckets (UNION ALL with type tag)
+      runQuery<Record<string, unknown>>(`
+        SELECT 'term' AS type,
+          CAST(loan_term_months AS STRING) AS band,
+          COUNT(*) AS count,
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+        FROM ${PPR_TABLE} WHERE ${W}
+        GROUP BY 1, loan_term_months
+        UNION ALL
+        SELECT 'season' AS type,
+          CASE
+            WHEN DATE_DIFF(@snapDate, agreement_started_date, MONTH) < 6    THEN '0–6m'
+            WHEN DATE_DIFF(@snapDate, agreement_started_date, MONTH) < 12   THEN '6–12m'
+            WHEN DATE_DIFF(@snapDate, agreement_started_date, MONTH) < 24   THEN '1–2y'
+            WHEN DATE_DIFF(@snapDate, agreement_started_date, MONTH) < 36   THEN '2–3y'
+            ELSE '3y+'
+          END AS band,
+          COUNT(*) AS count,
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+        FROM ${PPR_TABLE} WHERE ${W}
+        GROUP BY 1, 2
+        ORDER BY type, CAST(band AS STRING)
+      `, p),
+    ]);
+
+  // ── Parse flat ineligibility COUNTIF row ──────────────────────────────────
+  const ineligFlat = ineligRows[0] ?? {};
+  const INELIG_LABELS: [string, string][] = [
+    ["two_pia",      "2+ Payments in Arrears"],
+    ["tu_score",     "TU Score"],
+    ["raylo_score",  "Raylo Score"],
+    ["asset_return", "Asset Returned"],
+    ["defaulted",    "Defaulted"],
+    ["settled",      "Settled"],
+    ["term_36",      "Term > 36m"],
+    ["nosias",       "NOSIAS"],
+    ["deceased",     "Deceased"],
+    ["own_book",     "Own Book"],
+    ["fpc_provider", "FPC Provider"],
+    ["ltd_company",  "Ltd Company Ineligible"],
+    ["balance_max",  "Balance Max"],
+    ["employee",     "Employee"],
+    ["withdrawn",    "Withdrawn"],
+  ];
+  const ineligibleReasons = INELIG_LABELS
+    .map(([key, label]) => ({
+      band: label,
+      count: toNumber(ineligFlat[key]),
+      balance: 0,
+    }))
+    .filter((r) => r.count > 0)
+    .sort((a, b) => b.count - a.count);
+
+  // ── Split the UNION ALL results ───────────────────────────────────────────
+  type TaggedRow = Record<string, unknown> & { type: unknown };
+  const assetCategories = (concRows as TaggedRow[])
+    .filter((r) => r.type === "asset")
+    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance) }));
+  const manufacturers = (concRows as TaggedRow[])
+    .filter((r) => r.type === "mfr")
+    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance) }));
+  const businessSplit = (concRows as TaggedRow[])
+    .filter((r) => r.type === "biz")
+    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance) }));
+
+  const termDistribution = (loanRows as TaggedRow[])
+    .filter((r) => r.type === "term")
+    .sort((a, b) => toNumber(a.band) - toNumber(b.band))
+    .map((r) => ({ band: `${r.band}m`, count: toNumber(r.count), balance: toNumber(r.balance) }));
+
+  const SEASON_ORDER = ["0–6m", "6–12m", "1–2y", "2–3y", "3y+"];
+  const seasoningBuckets = (loanRows as TaggedRow[])
+    .filter((r) => r.type === "season")
+    .sort((a, b) => SEASON_ORDER.indexOf(String(a.band)) - SEASON_ORDER.indexOf(String(b.band)))
+    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance) }));
+
+  const toBands = (rows: Record<string, unknown>[]) =>
+    rows.map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance) }));
+
+  return {
+    snapDate,
+    totalCount:      toNumber(ineligFlat.total_count),
+    totalBalance:    toNumber(ineligFlat.total_balance),
+    eligibleCount:   toNumber(ineligFlat.eligible_count),
+    eligibleBalance: toNumber(ineligFlat.eligible_balance),
+    currentCount:    toNumber(ineligFlat.current_count),
+    tuScoreBands:    toBands(tuRows),
+    rayloScoreBands: toBands(rayloRows),
+    arrearsBuckets:  toBands(arrearsRows),
+    eligibilitySplit: toBands(eligRows),
+    ineligibleReasons,
+    businessSplit,
+    assetCategories,
+    manufacturers,
+    termDistribution,
+    seasoningBuckets,
+  };
+}
+
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
 /** BQ returns NUMERIC as strings and DATE as { value: "YYYY-MM-DD" }. Normalise. */

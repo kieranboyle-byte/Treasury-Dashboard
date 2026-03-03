@@ -386,3 +386,39 @@ export interface MonthlyBridgeResponse {
   /** One entry per calendar month, sorted ascending */
   totals: MonthlyBridgeTotals[];
 }
+
+// ─── PPR Analytics ──────────────────────────────────────────────────────────
+
+export interface PPRBand {
+  band: string;
+  count: number;
+  balance: number; // outstanding principal balance £
+}
+
+export interface PPRAnalyticsSnapshot {
+  snapDate: string;
+  totalCount: number;
+  totalBalance: number;
+  eligibleCount: number;
+  eligibleBalance: number;
+  currentCount: number; // payments_in_arrears = 0
+  // Credit Quality
+  tuScoreBands: PPRBand[];
+  rayloScoreBands: PPRBand[];
+  arrearsBuckets: PPRBand[];
+  // Pool Eligibility
+  eligibilitySplit: PPRBand[];  // Eligible / Ineligible
+  ineligibleReasons: PPRBand[]; // one row per failing flag, count desc
+  businessSplit: PPRBand[];     // Consumer / SME – Unregulated / SME – Regulated
+  // Concentration
+  assetCategories: PPRBand[];
+  manufacturers: PPRBand[];
+  // Loan Characteristics
+  termDistribution: PPRBand[];
+  seasoningBuckets: PPRBand[];
+}
+
+export interface PPRAnalyticsResponse {
+  date1: PPRAnalyticsSnapshot;
+  date2?: PPRAnalyticsSnapshot;
+}
