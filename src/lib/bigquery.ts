@@ -2031,9 +2031,12 @@ export async function queryMonthlyBridge(): Promise<{
 // ─── PPR Analytics ─────────────────────────────────────────────────────────────
 
 export async function queryPPRAnalytics(
-  snapDate: string
+  snapDate: string,
+  population: "all" | "eligible" | "ineligible" = "all",
 ): Promise<import("@/types").PPRAnalyticsSnapshot> {
-  const W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1`;
+  let W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1`;
+  if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
+  if (population === "ineligible") W += ` AND eligible_receivable_flag = 0`;
   const p = { snapDate };
 
   const [tuRows, rayloRows, arrearsRows, eligRows, ineligRows, concRows, loanRows, bookRows] =

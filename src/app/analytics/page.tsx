@@ -83,12 +83,14 @@ function ChartTooltip({
 
 // ── Merge two snapshots into grouped chart data ───────────────────────────────
 // pctTotal1/2: when provided, computes (balance / total * 100) instead of count
+// valueKey: "balance" shows raw £ balances instead of counts
 
 function mergeForChart(
   bands1: PPRBand[],
   bands2: PPRBand[] | undefined,
   pctTotal1?: number,
   pctTotal2?: number,
+  valueKey: "count" | "balance" = "count",
 ): Record<string, unknown>[] {
   const allBands = [...new Set([...bands1.map((b) => b.band), ...(bands2 ?? []).map((b) => b.band)])];
   const map1 = new Map(bands1.map((b) => [b.band, b]));
@@ -100,10 +102,14 @@ function mergeForChart(
     const b2 = map2?.get(band);
     return {
       band,
-      date1: isPct ? ((b1?.balance ?? 0) / (pctTotal1 || 1)) * 100 : (b1?.count ?? 0),
+      date1: isPct
+        ? ((b1?.balance ?? 0) / (pctTotal1 || 1)) * 100
+        : valueKey === "balance" ? (b1?.balance ?? 0) : (b1?.count ?? 0),
       date1_balance: b1?.balance ?? 0,
       ...(map2 ? {
-        date2: isPct ? ((b2?.balance ?? 0) / (pctTotal2 || pctTotal1 || 1)) * 100 : (b2?.count ?? 0),
+        date2: isPct
+          ? ((b2?.balance ?? 0) / (pctTotal2 || pctTotal1 || 1)) * 100
+          : valueKey === "balance" ? (b2?.balance ?? 0) : (b2?.count ?? 0),
         date2_balance: b2?.balance ?? 0,
       } : {}),
     };
@@ -123,19 +129,24 @@ interface DistChartProps {
   // OPB % mode: provide total balances as denominators
   pctTotal1?: number;
   pctTotal2?: number;
+  // Balance mode: show raw £ values instead of counts
+  valueKey?: "count" | "balance";
 }
 
 function DistChart({
   bands1, bands2, label1, label2,
   layout = "horizontal", colorFn, height = 220,
-  pctTotal1, pctTotal2,
+  pctTotal1, pctTotal2, valueKey = "count",
 }: DistChartProps) {
   const isPct = pctTotal1 != null;
-  const data = mergeForChart(bands1, bands2, pctTotal1, pctTotal2);
+  const isBalance = valueKey === "balance" && !isPct;
+  const data = mergeForChart(bands1, bands2, pctTotal1, pctTotal2, valueKey);
   const isComparison = !!bands2;
 
   const numFmt = isPct
     ? (v: number) => `${v.toFixed(1)}%`
+    : isBalance
+    ? (v: number) => formatCurrencyCompact(v)
     : (v: number) => v.toLocaleString();
 
   type TooltipEntry = { value: number; name: string; color: string; dataKey: string; payload: Record<string, number> };
@@ -146,11 +157,14 @@ function DistChart({
         <p className="font-medium text-slate-200 mb-1">{label}</p>
         {payload.map((p) => {
           const rawBal = isPct ? (p.payload[`${p.dataKey}_balance`] ?? 0) : null;
+          const formatted = isPct
+            ? `${p.value.toFixed(2)}% (${formatCurrencyCompact(rawBal!)})`
+            : isBalance
+            ? formatCurrencyCompact(p.value)
+            : `${p.value.toLocaleString()} agreements`;
           return (
             <p key={p.name} style={{ color: p.color }}>
-              {p.name}: {isPct
-                ? `${p.value.toFixed(2)}% (${formatCurrencyCompact(rawBal!)})`
-                : `${p.value.toLocaleString()} agreements`}
+              {p.name}: {formatted}
             </p>
           );
         })}
@@ -246,6 +260,7 @@ export default function AnalyticsPage() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [hasRun, setHasRun] = useState(false);
   const [viewMode, setViewMode] = useState<"count" | "pct">("count");
+  const [population, setPopulation] = useState<"all" | "eligible" | "ineligible">("all");
 
   // Load available dates
   useEffect(() => {
@@ -268,12 +283,12 @@ export default function AnalyticsPage() {
     setFetchError(null);
     setHasRun(true);
 
-    const url = `/api/analytics?date1=${date1}${date2 ? `&date2=${date2}` : ""}`;
+    const url = `/api/analytics?date1=${date1}${date2 ? `&date2=${date2}` : ""}&population=${population}`;
     fetch(url)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d: PPRAnalyticsResponse) => { setData(d); setIsLoading(false); })
       .catch((err) => { setFetchError(err.message || "Failed to load"); setIsLoading(false); });
-  }, [date1, date2]);
+  }, [date1, date2, population]);
 
   const snap1 = data?.date1;
   const snap2 = data?.date2;
@@ -337,6 +352,19 @@ export default function AnalyticsPage() {
             {availableDates.filter((d) => d !== date1).map((d) => (
               <option key={d} value={d}>{formatDisplayDate(d)}</option>
             ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-300 mb-1">Population</label>
+          <select
+            value={population}
+            onChange={(e) => setPopulation(e.target.value as "all" | "eligible" | "ineligible")}
+            className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500"
+          >
+            <option value="all">All Fundable</option>
+            <option value="eligible">Eligible Only</option>
+            <option value="ineligible">Ineligible Only</option>
           </select>
         </div>
 
@@ -425,6 +453,26 @@ export default function AnalyticsPage() {
                 height={220}
               />
             </ChartCard>
+            {!isPct && <>
+              <ChartCard title="TransUnion Score (£ Balance)">
+                <DistChart
+                  bands1={snap1.tuScoreBands}
+                  bands2={snap2?.tuScoreBands}
+                  label1={label1} label2={label2}
+                  valueKey="balance"
+                  height={220}
+                />
+              </ChartCard>
+              <ChartCard title="Raylo Score (£ Balance)">
+                <DistChart
+                  bands1={snap1.rayloScoreBands}
+                  bands2={snap2?.rayloScoreBands}
+                  label1={label1} label2={label2}
+                  valueKey="balance"
+                  height={220}
+                />
+              </ChartCard>
+            </>}
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <ChartCard title="Arrears Buckets">
@@ -437,6 +485,18 @@ export default function AnalyticsPage() {
                 height={220}
               />
             </ChartCard>
+            {!isPct && (
+              <ChartCard title="Arrears (£ Balance)">
+                <DistChart
+                  bands1={snap1.arrearsBuckets}
+                  bands2={snap2?.arrearsBuckets}
+                  label1={label1} label2={label2}
+                  colorFn={!snap2 ? arrearsColor : undefined}
+                  valueKey="balance"
+                  height={220}
+                />
+              </ChartCard>
+            )}
           </div>
 
           {/* ════════════════════════════════════════════════════════
@@ -472,6 +532,36 @@ export default function AnalyticsPage() {
                 height={220}
               />
             </ChartCard>
+            {!isPct && <>
+              <ChartCard title="Eligible vs Ineligible (£ Balance)">
+                <DistChart
+                  bands1={snap1.eligibilitySplit}
+                  bands2={snap2?.eligibilitySplit}
+                  label1={label1} label2={label2}
+                  colorFn={!snap2 ? eligColor : undefined}
+                  valueKey="balance"
+                  height={220}
+                />
+              </ChartCard>
+              <ChartCard title="Consumer vs SME (£ Balance)">
+                <DistChart
+                  bands1={snap1.businessSplit}
+                  bands2={snap2?.businessSplit}
+                  label1={label1} label2={label2}
+                  valueKey="balance"
+                  height={220}
+                />
+              </ChartCard>
+              <ChartCard title="SME – Structure (£ Balance)">
+                <DistChart
+                  bands1={snap1.businessSplit.filter((b) => b.band.startsWith("SME"))}
+                  bands2={snap2?.businessSplit.filter((b) => b.band.startsWith("SME"))}
+                  label1={label1} label2={label2}
+                  valueKey="balance"
+                  height={220}
+                />
+              </ChartCard>
+            </>}
           </div>
           <ChartCard title={isPct ? "Ineligibility Reasons (% of Book OPB)" : "Ineligibility Reasons (Agreement Count)"}>
             <DistChart
@@ -484,6 +574,19 @@ export default function AnalyticsPage() {
               pctTotal1={opbBookTotal1} pctTotal2={opbBookTotal2}
             />
           </ChartCard>
+          {!isPct && (
+            <ChartCard title="Ineligibility Reasons (£ Balance)">
+              <DistChart
+                bands1={snap1.ineligibleReasons}
+                bands2={snap2?.ineligibleReasons}
+                label1={label1} label2={label2}
+                layout="vertical"
+                height={ineligHeight}
+                colorFn={!snap2 ? () => C_AMBER : undefined}
+                valueKey="balance"
+              />
+            </ChartCard>
+          )}
 
           {/* ════════════════════════════════════════════════════════
               SECTION 3: Concentration
@@ -499,6 +602,17 @@ export default function AnalyticsPage() {
                 height={220}
               />
             </ChartCard>
+            {!isPct && (
+              <ChartCard title="Asset Category (£ Balance)">
+                <DistChart
+                  bands1={snap1.assetCategories}
+                  bands2={snap2?.assetCategories}
+                  label1={label1} label2={label2}
+                  valueKey="balance"
+                  height={220}
+                />
+              </ChartCard>
+            )}
           </div>
           <ChartCard title="Manufacturer Concentration">
             <DistChart
@@ -510,6 +624,18 @@ export default function AnalyticsPage() {
               pctTotal1={opbTotal1} pctTotal2={opbTotal2}
             />
           </ChartCard>
+          {!isPct && (
+            <ChartCard title="Manufacturer (£ Balance)">
+              <DistChart
+                bands1={snap1.manufacturers}
+                bands2={snap2?.manufacturers}
+                label1={label1} label2={label2}
+                layout="vertical"
+                height={mfrHeight}
+                valueKey="balance"
+              />
+            </ChartCard>
+          )}
 
           {/* ════════════════════════════════════════════════════════
               SECTION 4: Loan Characteristics
@@ -534,6 +660,26 @@ export default function AnalyticsPage() {
                 height={220}
               />
             </ChartCard>
+            {!isPct && <>
+              <ChartCard title="Original Term (£ Balance)">
+                <DistChart
+                  bands1={snap1.termDistribution}
+                  bands2={snap2?.termDistribution}
+                  label1={label1} label2={label2}
+                  valueKey="balance"
+                  height={220}
+                />
+              </ChartCard>
+              <ChartCard title="Seasoning (£ Balance)">
+                <DistChart
+                  bands1={snap1.seasoningBuckets}
+                  bands2={snap2?.seasoningBuckets}
+                  label1={label1} label2={label2}
+                  valueKey="balance"
+                  height={220}
+                />
+              </ChartCard>
+            </>}
           </div>
         </>
       )}

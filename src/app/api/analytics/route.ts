@@ -18,15 +18,21 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Invalid date2 (YYYY-MM-DD)" }, { status: 400 });
   }
 
-  const cacheKey = `analytics:${date1}${date2 ? `:${date2}` : ""}`;
+  const populationRaw = request.nextUrl.searchParams.get("population") ?? "all";
+  if (!["all", "eligible", "ineligible"].includes(populationRaw)) {
+    return NextResponse.json({ error: "Invalid population (all|eligible|ineligible)" }, { status: 400 });
+  }
+  const population = populationRaw as "all" | "eligible" | "ineligible";
+
+  const cacheKey = `analytics:${date1}${date2 ? `:${date2}` : ""}:${population}`;
 
   try {
     const cached = getCached<PPRAnalyticsResponse>(cacheKey);
     if (cached) return NextResponse.json(cached, { headers: CACHE_HEADERS });
 
     const [snap1, snap2] = await Promise.all([
-      withRetry(() => queryPPRAnalytics(date1)),
-      date2 ? withRetry(() => queryPPRAnalytics(date2)) : Promise.resolve(undefined),
+      withRetry(() => queryPPRAnalytics(date1, population)),
+      date2 ? withRetry(() => queryPPRAnalytics(date2, population)) : Promise.resolve(undefined),
     ]);
 
     const response: PPRAnalyticsResponse = { date1: snap1, ...(snap2 ? { date2: snap2 } : {}) };
