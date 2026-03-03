@@ -82,21 +82,30 @@ function ChartTooltip({
 }
 
 // ── Merge two snapshots into grouped chart data ───────────────────────────────
+// pctTotal1/2: when provided, computes (balance / total * 100) instead of count
 
 function mergeForChart(
   bands1: PPRBand[],
   bands2: PPRBand[] | undefined,
-  valueKey: "count" | "balance"
+  pctTotal1?: number,
+  pctTotal2?: number,
 ): Record<string, unknown>[] {
   const allBands = [...new Set([...bands1.map((b) => b.band), ...(bands2 ?? []).map((b) => b.band)])];
   const map1 = new Map(bands1.map((b) => [b.band, b]));
   const map2 = bands2 ? new Map(bands2.map((b) => [b.band, b])) : null;
+  const isPct = pctTotal1 != null;
 
-  return allBands.map((band) => ({
-    band,
-    date1: map1.get(band)?.[valueKey] ?? 0,
-    ...(map2 ? { date2: map2.get(band)?.[valueKey] ?? 0 } : {}),
-  }));
+  return allBands.map((band) => {
+    const b1 = map1.get(band);
+    const b2 = map2?.get(band);
+    return {
+      band,
+      date1: isPct ? ((b1?.balance ?? 0) / (pctTotal1 || 1)) * 100 : (b1?.count ?? 0),
+      ...(map2 ? {
+        date2: isPct ? ((b2?.balance ?? 0) / (pctTotal2 || pctTotal1 || 1)) * 100 : (b2?.count ?? 0),
+      } : {}),
+    };
+  });
 }
 
 // ── Single vs comparison bar chart ───────────────────────────────────────────
@@ -109,30 +118,47 @@ interface DistChartProps {
   layout?: "vertical" | "horizontal";
   colorFn?: (band: string, idx: number) => string;
   height?: number;
-  valueKey?: "count" | "balance";
-  showBalance?: boolean;
+  // OPB % mode: provide total balances as denominators
+  pctTotal1?: number;
+  pctTotal2?: number;
 }
 
 function DistChart({
   bands1, bands2, label1, label2,
   layout = "horizontal", colorFn, height = 220,
-  valueKey = "count", showBalance = false,
+  pctTotal1, pctTotal2,
 }: DistChartProps) {
-  const data = mergeForChart(bands1, bands2, valueKey);
+  const isPct = pctTotal1 != null;
+  const data = mergeForChart(bands1, bands2, pctTotal1, pctTotal2);
   const isComparison = !!bands2;
 
-  const xKey = layout === "horizontal" ? "band" : "count";
-  const yKey = layout === "horizontal" ? "count" : "band";
+  const numFmt = isPct
+    ? (v: number) => `${v.toFixed(1)}%`
+    : (v: number) => v.toLocaleString();
+
+  const tooltipFmt = (v: number, name: string, color: string) => (
+    <p key={name} style={{ color }}>
+      {name}: {isPct ? `${v.toFixed(2)}%` : v.toLocaleString()}{!isPct ? " agreements" : " of OPB"}
+    </p>
+  );
 
   if (layout === "vertical") {
-    // Horizontal bars — good for long category labels
     return (
       <ResponsiveContainer width="100%" height={height}>
-        <BarChart data={data} layout="vertical" margin={{ left: 130, right: 16, top: 4, bottom: 4 }}>
+        <BarChart data={data} layout="vertical" margin={{ left: 180, right: 16, top: 4, bottom: 4 }}>
           <CartesianGrid horizontal={false} stroke="#334155" />
-          <XAxis type="number" tick={{ fill: "#94a3b8", fontSize: 10 }} tickFormatter={(v) => v.toLocaleString()} />
-          <YAxis type="category" dataKey="band" tick={{ fill: "#cbd5e1", fontSize: 11 }} width={120} />
-          <Tooltip content={<ChartTooltip showBalance={showBalance} />} />
+          <XAxis type="number" tick={{ fill: "#94a3b8", fontSize: 10 }} tickFormatter={numFmt} />
+          <YAxis type="category" dataKey="band" tick={{ fill: "#cbd5e1", fontSize: 11 }} width={170} />
+          <Tooltip
+            content={({ active, payload, label }) =>
+              active && payload?.length ? (
+                <div className="bg-slate-900 border border-slate-600 rounded px-3 py-2 text-xs shadow-lg">
+                  <p className="font-medium text-slate-200 mb-1">{label}</p>
+                  {payload.map((p) => tooltipFmt(p.value as number, p.name as string, p.color as string))}
+                </div>
+              ) : null
+            }
+          />
           {isComparison && <Legend wrapperStyle={{ fontSize: 11, color: "#94a3b8" }} />}
           <Bar dataKey="date1" name={label1} fill={C1} radius={[0, 2, 2, 0]} maxBarSize={18}>
             {!isComparison && colorFn && data.map((entry, i) => (
@@ -152,8 +178,17 @@ function DistChart({
       <BarChart data={data} margin={{ left: 8, right: 8, top: 4, bottom: 40 }}>
         <CartesianGrid vertical={false} stroke="#334155" />
         <XAxis dataKey="band" tick={{ fill: "#cbd5e1", fontSize: 10 }} angle={-35} textAnchor="end" interval={0} />
-        <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} tickFormatter={(v) => v.toLocaleString()} width={55} />
-        <Tooltip content={<ChartTooltip showBalance={showBalance} />} />
+        <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} tickFormatter={numFmt} width={60} />
+        <Tooltip
+          content={({ active, payload, label }) =>
+            active && payload?.length ? (
+              <div className="bg-slate-900 border border-slate-600 rounded px-3 py-2 text-xs shadow-lg">
+                <p className="font-medium text-slate-200 mb-1">{label}</p>
+                {payload.map((p) => tooltipFmt(p.value as number, p.name as string, p.color as string))}
+              </div>
+            ) : null
+          }
+        />
         {isComparison && <Legend wrapperStyle={{ fontSize: 11, color: "#94a3b8" }} />}
         <Bar dataKey="date1" name={label1} fill={C1} radius={[2, 2, 0, 0]} maxBarSize={40}>
           {!isComparison && colorFn && data.map((entry, i) => (
@@ -212,6 +247,7 @@ export default function AnalyticsPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [hasRun, setHasRun] = useState(false);
+  const [viewMode, setViewMode] = useState<"count" | "pct">("count");
 
   // Load available dates
   useEffect(() => {
@@ -246,6 +282,13 @@ export default function AnalyticsPage() {
 
   const label1 = snap1 ? formatDisplayDate(snap1.snapDate) : "Date 1";
   const label2 = snap2 ? formatDisplayDate(snap2.snapDate) : "Date 2";
+
+  // OPB % mode denominators
+  const isPct = viewMode === "pct";
+  const opbTotal1 = isPct ? snap1?.totalBalance : undefined;
+  const opbTotal2 = isPct ? snap2?.totalBalance : undefined;
+  const opbBookTotal1 = isPct ? snap1?.bookTotalBalance : undefined;
+  const opbBookTotal2 = isPct ? snap2?.bookTotalBalance : undefined;
 
   const ineligHeight = useMemo(() => {
     const count = snap1?.ineligibleReasons.length ?? 6;
@@ -333,6 +376,25 @@ export default function AnalyticsPage() {
         </p>
       )}
 
+      {/* ── View mode tabs ── */}
+      {snap1 && !isLoading && (
+        <div className="flex gap-1">
+          {(["count", "pct"] as const).map((mode) => (
+            <button
+              key={mode}
+              onClick={() => setViewMode(mode)}
+              className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                viewMode === mode
+                  ? "bg-slate-700 text-white"
+                  : "text-slate-400 hover:bg-slate-800 hover:text-white"
+              }`}
+            >
+              {mode === "count" ? "By Agreements" : "% OPB"}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* ── Results ── */}
       {snap1 && !isLoading && (
         <>
@@ -352,6 +414,7 @@ export default function AnalyticsPage() {
                 bands1={snap1.tuScoreBands}
                 bands2={snap2?.tuScoreBands}
                 label1={label1} label2={label2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
               />
             </ChartCard>
@@ -360,6 +423,7 @@ export default function AnalyticsPage() {
                 bands1={snap1.rayloScoreBands}
                 bands2={snap2?.rayloScoreBands}
                 label1={label1} label2={label2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
               />
             </ChartCard>
@@ -371,17 +435,7 @@ export default function AnalyticsPage() {
                 bands2={snap2?.arrearsBuckets}
                 label1={label1} label2={label2}
                 colorFn={!snap2 ? arrearsColor : undefined}
-                height={220}
-              />
-            </ChartCard>
-            <ChartCard title="Arrears – Balance (£)">
-              <DistChart
-                bands1={snap1.arrearsBuckets}
-                bands2={snap2?.arrearsBuckets}
-                label1={label1} label2={label2}
-                colorFn={!snap2 ? arrearsColor : undefined}
-                valueKey="balance"
-                showBalance
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
               />
             </ChartCard>
@@ -398,6 +452,7 @@ export default function AnalyticsPage() {
                 bands2={snap2?.eligibilitySplit}
                 label1={label1} label2={label2}
                 colorFn={!snap2 ? eligColor : undefined}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
               />
             </ChartCard>
@@ -406,31 +461,31 @@ export default function AnalyticsPage() {
                 bands1={snap1.businessSplit}
                 bands2={snap2?.businessSplit}
                 label1={label1} label2={label2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
               />
             </ChartCard>
             <ChartCard title="SME – Structure">
-              {/* Show only SME rows */}
               <DistChart
                 bands1={snap1.businessSplit.filter((b) => b.band.startsWith("SME"))}
                 bands2={snap2?.businessSplit.filter((b) => b.band.startsWith("SME"))}
                 label1={label1} label2={label2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
               />
             </ChartCard>
           </div>
-          {snap1.ineligibleReasons.length > 0 && (
-            <ChartCard title="Ineligibility Reasons (Agreement Count)">
-              <DistChart
-                bands1={snap1.ineligibleReasons}
-                bands2={snap2?.ineligibleReasons}
-                label1={label1} label2={label2}
-                layout="vertical"
-                height={ineligHeight}
-                colorFn={!snap2 ? () => C_AMBER : undefined}
-              />
-            </ChartCard>
-          )}
+          <ChartCard title={isPct ? "Ineligibility Reasons (% of Book OPB)" : "Ineligibility Reasons (Agreement Count)"}>
+            <DistChart
+              bands1={snap1.ineligibleReasons}
+              bands2={snap2?.ineligibleReasons}
+              label1={label1} label2={label2}
+              layout="vertical"
+              height={ineligHeight}
+              colorFn={!snap2 ? () => C_AMBER : undefined}
+              pctTotal1={opbBookTotal1} pctTotal2={opbBookTotal2}
+            />
+          </ChartCard>
 
           {/* ════════════════════════════════════════════════════════
               SECTION 3: Concentration
@@ -442,16 +497,7 @@ export default function AnalyticsPage() {
                 bands1={snap1.assetCategories}
                 bands2={snap2?.assetCategories}
                 label1={label1} label2={label2}
-                height={220}
-              />
-            </ChartCard>
-            <ChartCard title="Asset Category – Balance (£)">
-              <DistChart
-                bands1={snap1.assetCategories}
-                bands2={snap2?.assetCategories}
-                label1={label1} label2={label2}
-                valueKey="balance"
-                showBalance
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
               />
             </ChartCard>
@@ -463,6 +509,7 @@ export default function AnalyticsPage() {
               label1={label1} label2={label2}
               layout="vertical"
               height={mfrHeight}
+              pctTotal1={opbTotal1} pctTotal2={opbTotal2}
             />
           </ChartCard>
 
@@ -476,6 +523,7 @@ export default function AnalyticsPage() {
                 bands1={snap1.termDistribution}
                 bands2={snap2?.termDistribution}
                 label1={label1} label2={label2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
               />
             </ChartCard>
@@ -484,28 +532,7 @@ export default function AnalyticsPage() {
                 bands1={snap1.seasoningBuckets}
                 bands2={snap2?.seasoningBuckets}
                 label1={label1} label2={label2}
-                height={220}
-              />
-            </ChartCard>
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <ChartCard title="Term – Balance (£)">
-              <DistChart
-                bands1={snap1.termDistribution}
-                bands2={snap2?.termDistribution}
-                label1={label1} label2={label2}
-                valueKey="balance"
-                showBalance
-                height={220}
-              />
-            </ChartCard>
-            <ChartCard title="Seasoning – Balance (£)">
-              <DistChart
-                bands1={snap1.seasoningBuckets}
-                bands2={snap2?.seasoningBuckets}
-                label1={label1} label2={label2}
-                valueKey="balance"
-                showBalance
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
               />
             </ChartCard>

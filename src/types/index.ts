@@ -402,6 +402,7 @@ export interface PPRAnalyticsSnapshot {
   eligibleCount: number;
   eligibleBalance: number;
   currentCount: number; // payments_in_arrears = 0
+  bookTotalBalance: number; // whole-book OPB denominator for ineligibility % OPB
   // Credit Quality
   tuScoreBands: PPRBand[];
   rayloScoreBands: PPRBand[];

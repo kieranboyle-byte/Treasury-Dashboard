@@ -2036,7 +2036,7 @@ export async function queryPPRAnalytics(
   const W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1`;
   const p = { snapDate };
 
-  const [tuRows, rayloRows, arrearsRows, eligRows, ineligRows, concRows, loanRows] =
+  const [tuRows, rayloRows, arrearsRows, eligRows, ineligRows, concRows, loanRows, bookRows] =
     await Promise.all([
 
       // 1. TU score bands
@@ -2137,7 +2137,8 @@ export async function queryPPRAnalytics(
           COUNTIF(eligible_ltd_company_flag = 0)      AS ltd_company,
           COUNTIF(origination_balance_max_flag = 0)   AS balance_max,
           COUNTIF(not_an_employee_flag = 0)            AS employee,
-          COUNTIF(withdrawn_receivable_flag = 1)       AS withdrawn,
+          COUNTIF(withdrawn_receivable_flag = 0)       AS withdrawn,
+          COUNTIF(qualifying_equipment_type_flag = 0)  AS qualifying_equipment,
           SUM(outstanding_principal_balance)           AS total_balance,
           COUNTIF(eligible_receivable_flag = 1)        AS eligible_count,
           SUM(CASE WHEN eligible_receivable_flag = 1 THEN outstanding_principal_balance END) AS eligible_balance,
@@ -2197,35 +2198,79 @@ export async function queryPPRAnalytics(
         GROUP BY 1, 2
         ORDER BY type, CAST(band AS STRING)
       `, p),
+
+      // 8. Whole-book ineligibility (no fundable filter) — counts + balance per flag
+      runQuery<Record<string, unknown>>(`
+        SELECT
+          COUNTIF(not_defaulted_flag = 0)                     AS defaulted,
+          COUNTIF(not_greater_than_2_pia_flag = 0)            AS two_pia,
+          COUNTIF(transunion_score_flag = 0)                  AS tu_score,
+          COUNTIF(raylo_score_flag = 0)                       AS raylo_score,
+          COUNTIF(asset_return_flag = 0)                      AS asset_return,
+          COUNTIF(is_settled_flag = 0)                        AS settled,
+          COUNTIF(max_original_term_36_flag = 0)              AS term_36,
+          COUNTIF(non_remediated_nosias_flag = 0)             AS nosias,
+          COUNTIF(deceased_flag = 0)                          AS deceased,
+          COUNTIF(rgl_own_book_perch_flag = 0)                AS own_book,
+          COUNTIF(eligible_fpc_provider_flag = 0)             AS fpc_provider,
+          COUNTIF(eligible_ltd_company_flag = 0)              AS ltd_company,
+          COUNTIF(origination_balance_max_flag = 0)           AS balance_max,
+          COUNTIF(not_an_employee_flag = 0)                   AS employee,
+          COUNTIF(withdrawn_receivable_flag = 0)              AS withdrawn,
+          COUNTIF(qualifying_equipment_type_flag = 0)         AS qualifying_equipment,
+          SUM(CASE WHEN not_defaulted_flag = 0             THEN outstanding_principal_balance ELSE 0 END) AS defaulted_bal,
+          SUM(CASE WHEN not_greater_than_2_pia_flag = 0    THEN outstanding_principal_balance ELSE 0 END) AS two_pia_bal,
+          SUM(CASE WHEN transunion_score_flag = 0          THEN outstanding_principal_balance ELSE 0 END) AS tu_score_bal,
+          SUM(CASE WHEN raylo_score_flag = 0               THEN outstanding_principal_balance ELSE 0 END) AS raylo_score_bal,
+          SUM(CASE WHEN asset_return_flag = 0              THEN outstanding_principal_balance ELSE 0 END) AS asset_return_bal,
+          SUM(CASE WHEN is_settled_flag = 0               THEN outstanding_principal_balance ELSE 0 END) AS settled_bal,
+          SUM(CASE WHEN max_original_term_36_flag = 0      THEN outstanding_principal_balance ELSE 0 END) AS term_36_bal,
+          SUM(CASE WHEN non_remediated_nosias_flag = 0     THEN outstanding_principal_balance ELSE 0 END) AS nosias_bal,
+          SUM(CASE WHEN deceased_flag = 0                  THEN outstanding_principal_balance ELSE 0 END) AS deceased_bal,
+          SUM(CASE WHEN rgl_own_book_perch_flag = 0        THEN outstanding_principal_balance ELSE 0 END) AS own_book_bal,
+          SUM(CASE WHEN eligible_fpc_provider_flag = 0     THEN outstanding_principal_balance ELSE 0 END) AS fpc_provider_bal,
+          SUM(CASE WHEN eligible_ltd_company_flag = 0      THEN outstanding_principal_balance ELSE 0 END) AS ltd_company_bal,
+          SUM(CASE WHEN origination_balance_max_flag = 0   THEN outstanding_principal_balance ELSE 0 END) AS balance_max_bal,
+          SUM(CASE WHEN not_an_employee_flag = 0           THEN outstanding_principal_balance ELSE 0 END) AS employee_bal,
+          SUM(CASE WHEN withdrawn_receivable_flag = 0      THEN outstanding_principal_balance ELSE 0 END) AS withdrawn_bal,
+          SUM(CASE WHEN qualifying_equipment_type_flag = 0 THEN outstanding_principal_balance ELSE 0 END) AS qualifying_equipment_bal,
+          SUM(outstanding_principal_balance)                  AS book_total_balance
+        FROM ${PPR_TABLE}
+        WHERE _snapshot_date = @snapDate
+      `, p),
     ]);
 
-  // ── Parse flat ineligibility COUNTIF row ──────────────────────────────────
+  // ── Parse flat ineligibility COUNTIF row (fundable pool, for KPI summary) ──
   const ineligFlat = ineligRows[0] ?? {};
+
+  // ── Whole-book ineligibility reasons ──────────────────────────────────────
+  const bookFlat = bookRows[0] ?? {};
   const INELIG_LABELS: [string, string][] = [
-    ["two_pia",      "2+ Payments in Arrears"],
-    ["tu_score",     "TU Score"],
-    ["raylo_score",  "Raylo Score"],
-    ["asset_return", "Asset Returned"],
-    ["defaulted",    "Defaulted"],
-    ["settled",      "Settled"],
-    ["term_36",      "Term > 36m"],
-    ["nosias",       "NOSIAS"],
-    ["deceased",     "Deceased"],
-    ["own_book",     "Own Book"],
-    ["fpc_provider", "FPC Provider"],
-    ["ltd_company",  "Ltd Company Ineligible"],
-    ["balance_max",  "Balance Max"],
-    ["employee",     "Employee"],
-    ["withdrawn",    "Withdrawn"],
+    ["two_pia",              "2+ Payments in Arrears"],
+    ["tu_score",             "TU Score"],
+    ["raylo_score",          "Raylo Score"],
+    ["asset_return",         "Asset Returned"],
+    ["defaulted",            "Defaulted"],
+    ["settled",              "Settled"],
+    ["qualifying_equipment", "Non-Qualifying Equipment"],
+    ["term_36",              "Term > 36m"],
+    ["nosias",               "NOSIAS"],
+    ["deceased",             "Deceased"],
+    ["own_book",             "Own Book"],
+    ["fpc_provider",         "FPC Provider"],
+    ["ltd_company",          "Ltd Company Ineligible"],
+    ["balance_max",          "Balance Max"],
+    ["employee",             "Employee"],
+    ["withdrawn",            "Withdrawn"],
   ];
   const ineligibleReasons = INELIG_LABELS
     .map(([key, label]) => ({
       band: label,
-      count: toNumber(ineligFlat[key]),
-      balance: 0,
+      count: toNumber(bookFlat[key]),
+      balance: toNumber(bookFlat[`${key}_bal`]),
     }))
-    .filter((r) => r.count > 0)
     .sort((a, b) => b.count - a.count);
+  const bookTotalBalance = toNumber(bookFlat.book_total_balance);
 
   // ── Split the UNION ALL results ───────────────────────────────────────────
   type TaggedRow = Record<string, unknown> & { type: unknown };
@@ -2255,11 +2300,12 @@ export async function queryPPRAnalytics(
 
   return {
     snapDate,
-    totalCount:      toNumber(ineligFlat.total_count),
-    totalBalance:    toNumber(ineligFlat.total_balance),
-    eligibleCount:   toNumber(ineligFlat.eligible_count),
-    eligibleBalance: toNumber(ineligFlat.eligible_balance),
-    currentCount:    toNumber(ineligFlat.current_count),
+    totalCount:       toNumber(ineligFlat.total_count),
+    totalBalance:     toNumber(ineligFlat.total_balance),
+    eligibleCount:    toNumber(ineligFlat.eligible_count),
+    eligibleBalance:  toNumber(ineligFlat.eligible_balance),
+    currentCount:     toNumber(ineligFlat.current_count),
+    bookTotalBalance,
     tuScoreBands:    toBands(tuRows),
     rayloScoreBands: toBands(rayloRows),
     arrearsBuckets:  toBands(arrearsRows),
