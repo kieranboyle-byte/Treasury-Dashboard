@@ -1,8 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
+import { readFileSync, writeFileSync, existsSync, unlinkSync } from "fs";
+import path from "path";
 import { runForecastModel } from "@/lib/data-provider";
 import { getCached, setCache, invalidateCache, CACHE_HEADERS } from "@/lib/cache";
 import { withRetry } from "@/lib/retry";
 import { ForecastRunResponse, ReforecastVarianceRow } from "@/types";
+
+const DISK_PATH = path.join(process.cwd(), "data", "forecast-result.json");
+
+function readFromDisk(): ForecastRunResponse | null {
+  try {
+    if (!existsSync(DISK_PATH)) return null;
+    return JSON.parse(readFileSync(DISK_PATH, "utf8")) as ForecastRunResponse;
+  } catch { return null; }
+}
+
+function writeToDisk(data: ForecastRunResponse): void {
+  try { writeFileSync(DISK_PATH, JSON.stringify(data), "utf8"); } catch { /* non-fatal */ }
+}
+
+function deleteFromDisk(): void {
+  try { if (existsSync(DISK_PATH)) unlinkSync(DISK_PATH); } catch { /* non-fatal */ }
+}
 
 // Quilam snapshot lands once daily (overnight), so cache for 24 hours.
 // The reforecast button calls invalidateCache() before re-running, so
@@ -50,8 +69,9 @@ export async function GET(request: NextRequest) {
   try {
     // On reforecast: save old forecast, invalidate cache, run fresh
     if (reforecast) {
-      const previous = getCached<ForecastRunResponse>(cacheKey);
+      const previous = getCached<ForecastRunResponse>(cacheKey) ?? readFromDisk();
       invalidateCache(cacheKey);
+      deleteFromDisk();
 
       const data = await withRetry(() => runForecastModel(clampedHorizon));
 
@@ -68,6 +88,7 @@ export async function GET(request: NextRequest) {
       }
 
       setCache(cacheKey, data, TTL_MS);
+      writeToDisk(data);
       return NextResponse.json(data, { headers: CACHE_HEADERS });
     }
 
@@ -76,8 +97,16 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(cached, { headers: CACHE_HEADERS });
     }
 
+    // In-memory cache miss (server restarted) — try disk before rerunning model
+    const disk = readFromDisk();
+    if (disk) {
+      setCache(cacheKey, disk, TTL_MS);
+      return NextResponse.json(disk, { headers: CACHE_HEADERS });
+    }
+
     const data = await withRetry(() => runForecastModel(clampedHorizon));
     setCache(cacheKey, data, TTL_MS);
+    writeToDisk(data);
     return NextResponse.json(data, { headers: CACHE_HEADERS });
   } catch (error) {
     console.error("Failed to run forecast model:", error);
