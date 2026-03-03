@@ -101,8 +101,10 @@ function mergeForChart(
     return {
       band,
       date1: isPct ? ((b1?.balance ?? 0) / (pctTotal1 || 1)) * 100 : (b1?.count ?? 0),
+      date1_balance: b1?.balance ?? 0,
       ...(map2 ? {
         date2: isPct ? ((b2?.balance ?? 0) / (pctTotal2 || pctTotal1 || 1)) * 100 : (b2?.count ?? 0),
+        date2_balance: b2?.balance ?? 0,
       } : {}),
     };
   });
@@ -136,11 +138,25 @@ function DistChart({
     ? (v: number) => `${v.toFixed(1)}%`
     : (v: number) => v.toLocaleString();
 
-  const tooltipFmt = (v: number, name: string, color: string) => (
-    <p key={name} style={{ color }}>
-      {name}: {isPct ? `${v.toFixed(2)}%` : v.toLocaleString()}{!isPct ? " agreements" : " of OPB"}
-    </p>
-  );
+  type TooltipEntry = { value: number; name: string; color: string; dataKey: string; payload: Record<string, number> };
+  const renderTooltip = ({ active, payload, label }: { active?: boolean; payload?: readonly TooltipEntry[]; label?: string | number }) => {
+    if (!active || !payload?.length) return null;
+    return (
+      <div className="bg-slate-900 border border-slate-600 rounded px-3 py-2 text-xs shadow-lg">
+        <p className="font-medium text-slate-200 mb-1">{label}</p>
+        {payload.map((p) => {
+          const rawBal = isPct ? (p.payload[`${p.dataKey}_balance`] ?? 0) : null;
+          return (
+            <p key={p.name} style={{ color: p.color }}>
+              {p.name}: {isPct
+                ? `${p.value.toFixed(2)}% (${formatCurrencyCompact(rawBal!)})`
+                : `${p.value.toLocaleString()} agreements`}
+            </p>
+          );
+        })}
+      </div>
+    );
+  };
 
   if (layout === "vertical") {
     return (
@@ -149,16 +165,7 @@ function DistChart({
           <CartesianGrid horizontal={false} stroke="#334155" />
           <XAxis type="number" tick={{ fill: "#94a3b8", fontSize: 10 }} tickFormatter={numFmt} />
           <YAxis type="category" dataKey="band" tick={{ fill: "#cbd5e1", fontSize: 11 }} width={170} />
-          <Tooltip
-            content={({ active, payload, label }) =>
-              active && payload?.length ? (
-                <div className="bg-slate-900 border border-slate-600 rounded px-3 py-2 text-xs shadow-lg">
-                  <p className="font-medium text-slate-200 mb-1">{label}</p>
-                  {payload.map((p) => tooltipFmt(p.value as number, p.name as string, p.color as string))}
-                </div>
-              ) : null
-            }
-          />
+          <Tooltip content={renderTooltip} />
           {isComparison && <Legend wrapperStyle={{ fontSize: 11, color: "#94a3b8" }} />}
           <Bar dataKey="date1" name={label1} fill={C1} radius={[0, 2, 2, 0]} maxBarSize={18}>
             {!isComparison && colorFn && data.map((entry, i) => (
@@ -179,16 +186,7 @@ function DistChart({
         <CartesianGrid vertical={false} stroke="#334155" />
         <XAxis dataKey="band" tick={{ fill: "#cbd5e1", fontSize: 10 }} angle={-35} textAnchor="end" interval={0} />
         <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} tickFormatter={numFmt} width={60} />
-        <Tooltip
-          content={({ active, payload, label }) =>
-            active && payload?.length ? (
-              <div className="bg-slate-900 border border-slate-600 rounded px-3 py-2 text-xs shadow-lg">
-                <p className="font-medium text-slate-200 mb-1">{label}</p>
-                {payload.map((p) => tooltipFmt(p.value as number, p.name as string, p.color as string))}
-              </div>
-            ) : null
-          }
-        />
+        <Tooltip content={renderTooltip} />
         {isComparison && <Legend wrapperStyle={{ fontSize: 11, color: "#94a3b8" }} />}
         <Bar dataKey="date1" name={label1} fill={C1} radius={[2, 2, 0, 0]} maxBarSize={40}>
           {!isComparison && colorFn && data.map((entry, i) => (
