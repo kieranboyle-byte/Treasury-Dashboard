@@ -454,7 +454,7 @@ export default function AnalyticsPage() {
               />
             </ChartCard>
             {!isPct && <>
-              <ChartCard title="TransUnion Score (£ Balance)">
+              <ChartCard title="TransUnion Score (OPB)">
                 <DistChart
                   bands1={snap1.tuScoreBands}
                   bands2={snap2?.tuScoreBands}
@@ -463,7 +463,7 @@ export default function AnalyticsPage() {
                   height={220}
                 />
               </ChartCard>
-              <ChartCard title="Raylo Score (£ Balance)">
+              <ChartCard title="Raylo Score (OPB)">
                 <DistChart
                   bands1={snap1.rayloScoreBands}
                   bands2={snap2?.rayloScoreBands}
@@ -486,7 +486,7 @@ export default function AnalyticsPage() {
               />
             </ChartCard>
             {!isPct && (
-              <ChartCard title="Arrears (£ Balance)">
+              <ChartCard title="Arrears (OPB)">
                 <DistChart
                   bands1={snap1.arrearsBuckets}
                   bands2={snap2?.arrearsBuckets}
@@ -533,7 +533,7 @@ export default function AnalyticsPage() {
               />
             </ChartCard>
             {!isPct && <>
-              <ChartCard title="Eligible vs Ineligible (£ Balance)">
+              <ChartCard title="Eligible vs Ineligible (OPB)">
                 <DistChart
                   bands1={snap1.eligibilitySplit}
                   bands2={snap2?.eligibilitySplit}
@@ -543,7 +543,7 @@ export default function AnalyticsPage() {
                   height={220}
                 />
               </ChartCard>
-              <ChartCard title="Consumer vs SME (£ Balance)">
+              <ChartCard title="Consumer vs SME (OPB)">
                 <DistChart
                   bands1={snap1.businessSplit}
                   bands2={snap2?.businessSplit}
@@ -552,7 +552,7 @@ export default function AnalyticsPage() {
                   height={220}
                 />
               </ChartCard>
-              <ChartCard title="SME – Structure (£ Balance)">
+              <ChartCard title="SME – Structure (OPB)">
                 <DistChart
                   bands1={snap1.businessSplit.filter((b) => b.band.startsWith("SME"))}
                   bands2={snap2?.businessSplit.filter((b) => b.band.startsWith("SME"))}
@@ -575,7 +575,7 @@ export default function AnalyticsPage() {
             />
           </ChartCard>
           {!isPct && (
-            <ChartCard title="Ineligibility Reasons (£ Balance)">
+            <ChartCard title="Ineligibility Reasons (OPB)">
               <DistChart
                 bands1={snap1.ineligibleReasons}
                 bands2={snap2?.ineligibleReasons}
@@ -603,7 +603,7 @@ export default function AnalyticsPage() {
               />
             </ChartCard>
             {!isPct && (
-              <ChartCard title="Asset Category (£ Balance)">
+              <ChartCard title="Asset Category (OPB)">
                 <DistChart
                   bands1={snap1.assetCategories}
                   bands2={snap2?.assetCategories}
@@ -625,7 +625,7 @@ export default function AnalyticsPage() {
             />
           </ChartCard>
           {!isPct && (
-            <ChartCard title="Manufacturer (£ Balance)">
+            <ChartCard title="Manufacturer (OPB)">
               <DistChart
                 bands1={snap1.manufacturers}
                 bands2={snap2?.manufacturers}
@@ -661,7 +661,7 @@ export default function AnalyticsPage() {
               />
             </ChartCard>
             {!isPct && <>
-              <ChartCard title="Original Term (£ Balance)">
+              <ChartCard title="Original Term (OPB)">
                 <DistChart
                   bands1={snap1.termDistribution}
                   bands2={snap2?.termDistribution}
@@ -670,7 +670,7 @@ export default function AnalyticsPage() {
                   height={220}
                 />
               </ChartCard>
-              <ChartCard title="Seasoning (£ Balance)">
+              <ChartCard title="Seasoning (OPB)">
                 <DistChart
                   bands1={snap1.seasoningBuckets}
                   bands2={snap2?.seasoningBuckets}
