@@ -473,39 +473,39 @@ export default function BridgeDrilldownModal({
         className="bg-slate-900 border border-slate-700 rounded-lg shadow-xl max-w-[95vw] w-full max-h-[90vh] flex flex-col"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700">
-          <div>
-            <h2 className="text-lg font-bold text-white">{bucketName}</h2>
-            <p className="text-sm text-slate-400">
-              {formatDate(date1)} → {formatDate(date2)}
-              {data && ` | ${data.totalCount.toLocaleString()} agreements | Net BBL: ${formatCurrencyDecimal(data.totalBblChange)}`}
-            </p>
+        <div className="px-6 py-4 border-b border-slate-700">
+          <div className="flex items-start justify-between">
+            <div>
+              <h2 className="text-lg font-bold text-white">{bucketName}</h2>
+              <p className="text-sm text-slate-400">
+                {formatDate(date1)} → {formatDate(date2)}
+                {data && ` | ${data.totalCount.toLocaleString()} agreements | Net BBL: ${formatCurrencyDecimal(data.totalBblChange)}`}
+              </p>
+            </div>
+            <button onClick={onClose} aria-label="Close drilldown" className="text-slate-500 hover:text-slate-300 text-2xl leading-none ml-4 mt-0.5">&times;</button>
           </div>
-          <div className="flex items-center gap-2">
-            {data && data.rows.length > 0 && (
-              <>
-                <button
-                  onClick={() => setShowLegend((v) => !v)}
-                  className={`px-2.5 py-1.5 text-xs font-bold rounded border transition-colors ${showLegend ? "bg-slate-600 border-slate-500 text-white" : "bg-slate-800 border-slate-600 text-slate-400 hover:text-slate-200"}`}
-                >
-                  ? Flags
-                </button>
-                <button
-                  onClick={viewMode === "agreements" ? handleExportAgreementsCSV : handleExportSummaryCSV}
-                  className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-600 transition-colors"
-                >
-                  Export CSV
-                </button>
-                <button
-                  onClick={handleExportPPRCSV}
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-600 transition-colors"
-                >
-                  Export PPR
-                </button>
-              </>
-            )}
-            <button onClick={onClose} aria-label="Close drilldown" className="text-slate-500 hover:text-slate-300 text-2xl leading-none ml-1">&times;</button>
-          </div>
+          {data && data.rows.length > 0 && (
+            <div className="flex items-center gap-2 mt-3 flex-wrap">
+              <button
+                onClick={() => setShowLegend((v) => !v)}
+                className={`px-2.5 py-1.5 text-xs font-bold rounded border transition-colors ${showLegend ? "bg-slate-600 border-slate-500 text-white" : "bg-slate-800 border-slate-600 text-slate-400 hover:text-slate-200"}`}
+              >
+                ? Flags
+              </button>
+              <button
+                onClick={viewMode === "agreements" ? handleExportAgreementsCSV : handleExportSummaryCSV}
+                className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-600 transition-colors"
+              >
+                Export CSV
+              </button>
+              <button
+                onClick={handleExportPPRCSV}
+                className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-600 transition-colors"
+              >
+                Export PPR
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Tab bar — prominent, full-width */}
