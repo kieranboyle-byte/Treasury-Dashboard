@@ -73,8 +73,8 @@ const FLAG_DEFS: FlagDef[] = [
   },
   {
     key: "exception_receivable_flag", badge: "EXC", label: "Exception Receivable",
-    description: "Counts towards Covenant H (≤5%). 1 = exception is valid/granted; 0 = exception not granted.",
-    failWhen: 0, group: "status", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "exception",
+    description: "Counts towards Covenant H (≤5%). 1 = exception receivable — valid/granted, included in pool as exception.",
+    failWhen: 1, group: "status", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "exception",
   },
   {
     key: "is_settled_flag", badge: "SETL", label: "Settled",
@@ -188,7 +188,7 @@ function applyEligFilter(row: BridgeBucketRow, filter: EligFilter): boolean {
     case "not_fundable":      return row.fundable_receivable_flag === 0;
     case "eligible":          return row.eligible_receivable_flag === 1;
     case "not_eligible":      return row.eligible_receivable_flag === 0;
-    case "exception":         return row.exception_receivable_flag === 0;
+    case "exception":         return row.exception_receivable_flag === 1;
     case "tu_fail":           return row.transunion_score_flag === 0;
     case "raylo_fail":        return row.raylo_score_flag === 0;
     case "defaulted":         return row.not_defaulted_flag === 0;
