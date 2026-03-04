@@ -2212,7 +2212,7 @@ export async function queryPPRAnalytics(
           COUNTIF(origination_balance_max_flag = 0)   AS balance_max,
           COUNTIF(not_an_employee_flag = 0)            AS employee,
           COUNTIF(withdrawn_receivable_flag = 0)       AS withdrawn,
-          COUNTIF(qualifying_equipment_type_flag = 0)  AS qualifying_equipment,
+          COUNTIF(qualifying_equipment_type_flag = 1)  AS qualifying_equipment,
           SUM(outstanding_principal_balance)           AS total_balance,
           COUNTIF(eligible_receivable_flag = 1)        AS eligible_count,
           SUM(CASE WHEN eligible_receivable_flag = 1 THEN outstanding_principal_balance END) AS eligible_balance,
@@ -2291,7 +2291,7 @@ export async function queryPPRAnalytics(
           COUNTIF(origination_balance_max_flag = 0)           AS balance_max,
           COUNTIF(not_an_employee_flag = 0)                   AS employee,
           COUNTIF(withdrawn_receivable_flag = 0)              AS withdrawn,
-          COUNTIF(qualifying_equipment_type_flag = 0)         AS qualifying_equipment,
+          COUNTIF(qualifying_equipment_type_flag = 1)         AS qualifying_equipment,
           SUM(CASE WHEN not_defaulted_flag = 0             THEN outstanding_principal_balance ELSE 0 END) AS defaulted_bal,
           SUM(CASE WHEN not_greater_than_2_pia_flag = 0    THEN outstanding_principal_balance ELSE 0 END) AS two_pia_bal,
           SUM(CASE WHEN transunion_score_flag = 0          THEN outstanding_principal_balance ELSE 0 END) AS tu_score_bal,
@@ -2307,7 +2307,7 @@ export async function queryPPRAnalytics(
           SUM(CASE WHEN origination_balance_max_flag = 0   THEN outstanding_principal_balance ELSE 0 END) AS balance_max_bal,
           SUM(CASE WHEN not_an_employee_flag = 0           THEN outstanding_principal_balance ELSE 0 END) AS employee_bal,
           SUM(CASE WHEN withdrawn_receivable_flag = 0      THEN outstanding_principal_balance ELSE 0 END) AS withdrawn_bal,
-          SUM(CASE WHEN qualifying_equipment_type_flag = 0 THEN outstanding_principal_balance ELSE 0 END) AS qualifying_equipment_bal,
+          SUM(CASE WHEN qualifying_equipment_type_flag = 1 THEN outstanding_principal_balance ELSE 0 END) AS qualifying_equipment_bal,
           SUM(outstanding_principal_balance)                  AS book_total_balance
         FROM ${PPR_TABLE}
         WHERE _snapshot_date = @snapDate
@@ -2480,7 +2480,7 @@ const ANALYTICS_BAND_FILTERS: Record<string, Record<string, string>> = {
     "Asset Returned":          "asset_return_flag = 0",
     "Defaulted":               "not_defaulted_flag = 0",
     "Settled":                 "is_settled_flag = 0",
-    "Non-Qualifying Equipment":"qualifying_equipment_type_flag = 0",
+    "Non-Qualifying Equipment":"qualifying_equipment_type_flag = 1",
     "Term > 36m":              "max_original_term_36_flag = 0",
     "NOSIAS":                  "non_remediated_nosias_flag = 0",
     "Deceased":                "deceased_flag = 0",
