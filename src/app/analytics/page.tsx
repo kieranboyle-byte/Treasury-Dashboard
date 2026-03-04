@@ -5,7 +5,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Cell, Legend,
 } from "recharts";
-import { PPRAnalyticsResponse, PPRAnalyticsSnapshot, PPRBand, AnalyticsDrilldownRow } from "@/types";
+import { PPRAnalyticsResponse, PPRAnalyticsSnapshot, PPRBand, AnalyticsDrilldownRow, OriginationsChartRow, OriginationsDrilldownRow } from "@/types";
 import { formatCurrencyCompact, formatPercent, formatDisplayDate } from "@/lib/formatters";
 import ErrorBanner from "@/components/ErrorBanner";
 import { Spinner } from "@/components/Spinner";
@@ -311,6 +311,14 @@ export default function AnalyticsPage() {
   const [drilldownLoading, setDrilldownLoading] = useState(false);
   const [drilldownError, setDrilldownError] = useState<string | null>(null);
 
+  // Originations state
+  const [originationsData, setOriginationsData] = useState<OriginationsChartRow[]>([]);
+  const [originationsLoading, setOriginationsLoading] = useState(false);
+  const [origDrilldown, setOrigDrilldown] = useState<{ date: string; eligibility: "eligible" | "ineligible" | "all" } | null>(null);
+  const [origDrilldownRows, setOrigDrilldownRows] = useState<OriginationsDrilldownRow[]>([]);
+  const [origDrilldownLoading, setOrigDrilldownLoading] = useState(false);
+  const [origDrilldownError, setOrigDrilldownError] = useState<string | null>(null);
+
   // Load available dates
   useEffect(() => {
     const controller = new AbortController();
@@ -332,6 +340,7 @@ export default function AnalyticsPage() {
     setFetchError(null);
     setHasRun(true);
     setDrilldown(null);
+    setOrigDrilldown(null);
     setManufacturer("all");
 
     const params = new URLSearchParams({ date1, population, book });
@@ -346,6 +355,26 @@ export default function AnalyticsPage() {
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d: PPRAnalyticsResponse) => { setData(d); setIsLoading(false); })
       .catch((err) => { setFetchError(err.message || "Failed to load"); setIsLoading(false); });
+
+    // Originations chart — compute date range
+    const rangeEnd = date1;
+    const rangeStart = (() => {
+      if (date2) return date2 < date1 ? date2 : date1 === date2 ? date1 : date1;
+      // Default: 90 days before date1
+      const d = new Date(date1 + "T00:00:00");
+      d.setDate(d.getDate() - 90);
+      return d.toISOString().slice(0, 10);
+    })();
+    setOriginationsData([]);
+    setOriginationsLoading(true);
+    const origParams = new URLSearchParams({ date: date1, rangeStart, rangeEnd, book });
+    if (funder !== "all") origParams.set("funder", funder);
+    if (bizTypes.size > 0 && bizTypes.size < 3) origParams.set("bizTypes", [...bizTypes].join(","));
+    if (deviceType !== "all") origParams.set("deviceType", deviceType);
+    fetch(`/api/analytics-originations?${origParams.toString()}`)
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then((d: { rows: OriginationsChartRow[] }) => { setOriginationsData(d.rows ?? []); setOriginationsLoading(false); })
+      .catch(() => { setOriginationsLoading(false); });
   }, [date1, date2, population, book, funder, bizTypes, deviceType]);
 
   const snap1 = data?.date1;
@@ -412,6 +441,25 @@ export default function AnalyticsPage() {
       .catch((err: Error) => { setDrilldownError(err.message || "Failed to load"); setDrilldownLoading(false); });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [snap1, snap2, date1, buildExportParams]);
+
+  // Originations bar click → drilldown
+  const openOrigDrilldown = useCallback((origDate: string, eligibility: "eligible" | "ineligible" | "all") => {
+    setOrigDrilldown({ date: origDate, eligibility });
+    setOrigDrilldownLoading(true);
+    setOrigDrilldownError(null);
+    setOrigDrilldownRows([]);
+    const p = new URLSearchParams({ date: date1, agreementDate: origDate, eligibility, book });
+    if (funder !== "all") p.set("funder", funder);
+    if (bizTypes.size > 0 && bizTypes.size < 3) p.set("bizTypes", [...bizTypes].join(","));
+    if (deviceType !== "all") p.set("deviceType", deviceType);
+    fetch(`/api/analytics-originations?${p.toString()}`)
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then((d: { rows: OriginationsDrilldownRow[] }) => {
+        setOrigDrilldownRows(d.rows ?? []);
+        setOrigDrilldownLoading(false);
+      })
+      .catch((err: Error) => { setOrigDrilldownError(err.message || "Failed to load"); setOrigDrilldownLoading(false); });
+  }, [date1, book, funder, bizTypes, deviceType]);
 
   const ineligHeight = useMemo(() => {
     const count = snap1?.ineligibleReasons.length ?? 6;
@@ -920,6 +968,55 @@ export default function AnalyticsPage() {
         </>
       )}
 
+      {/* ── Originations ── */}
+      {hasRun && snap1 && (
+        <>
+          <SectionHeader title="Originations" />
+          <ChartCard title="Daily Originations by Start Date">
+            {originationsLoading ? (
+              <div className="flex items-center justify-center h-48"><Spinner /></div>
+            ) : originationsData.length === 0 ? (
+              <div className="flex items-center justify-center h-48 text-slate-500 text-sm">No originations in range</div>
+            ) : (
+              <ResponsiveContainer width="100%" height={260}>
+                <BarChart data={originationsData} margin={{ top: 4, right: 8, left: 8, bottom: 40 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
+                  <XAxis
+                    dataKey="date"
+                    tick={{ fill: "#94a3b8", fontSize: 11 }}
+                    angle={-45}
+                    textAnchor="end"
+                    interval="preserveStartEnd"
+                    tickFormatter={(v: string) => {
+                      const d = new Date(v + "T00:00:00");
+                      return `${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })}`;
+                    }}
+                  />
+                  <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} width={36} allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: 6, fontSize: 12 }}
+                    labelStyle={{ color: "#e2e8f0" }}
+                    itemStyle={{ color: "#94a3b8" }}
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    formatter={(value: any, name: any) => [value, name === "eligible" ? "Eligible" : "Ineligible"]}
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    labelFormatter={(label: any) => {
+                      const d = new Date(String(label) + "T00:00:00");
+                      return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+                    }}
+                  />
+                  <Legend formatter={(v) => v === "eligible" ? "Eligible" : "Ineligible"} wrapperStyle={{ fontSize: 12, color: "#94a3b8", paddingTop: 8 }} />
+                  {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+                  <Bar dataKey="eligible" stackId="a" fill="#3b82f6" cursor="pointer" onClick={(d: any) => openOrigDrilldown(d.date, "eligible")} />
+                  {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+                  <Bar dataKey="ineligible" stackId="a" fill="#f59e0b" cursor="pointer" onClick={(d: any) => openOrigDrilldown(d.date, "ineligible")} radius={[3, 3, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </ChartCard>
+        </>
+      )}
+
       {/* ── Analytics Drilldown Modal ── */}
       {drilldown && (
         <AnalyticsDrilldownModal
@@ -934,6 +1031,70 @@ export default function AnalyticsPage() {
           onClose={() => setDrilldown(null)}
           onRetry={() => openDrilldown(drilldown.chart)(drilldown.band, drilldown.dateKey)}
         />
+      )}
+
+      {/* ── Originations Drilldown Modal ── */}
+      {origDrilldown && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={() => setOrigDrilldown(null)}>
+          <div className="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-full max-w-5xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-700">
+              <div>
+                <h2 className="text-base font-semibold text-white">
+                  Originations — {(() => { const d = new Date(origDrilldown.date + "T00:00:00"); return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); })()}
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5 capitalize">{origDrilldown.eligibility === "all" ? "All fundable" : origDrilldown.eligibility} agreements</p>
+              </div>
+              <button onClick={() => setOrigDrilldown(null)} className="text-slate-400 hover:text-white text-xl leading-none">✕</button>
+            </div>
+            <div className="overflow-auto flex-1">
+              {origDrilldownLoading ? (
+                <div className="flex items-center justify-center h-40"><Spinner /></div>
+              ) : origDrilldownError ? (
+                <div className="p-6 text-red-400 text-sm">{origDrilldownError}</div>
+              ) : (
+                <table className="w-full text-xs text-left">
+                  <thead className="sticky top-0 bg-slate-800 text-slate-400 uppercase tracking-wide">
+                    <tr>
+                      <th className="px-3 py-2">Agreement #</th>
+                      <th className="px-3 py-2">Customer</th>
+                      <th className="px-3 py-2">Merchant</th>
+                      <th className="px-3 py-2">Asset Cat.</th>
+                      <th className="px-3 py-2">Type</th>
+                      <th className="px-3 py-2 text-right">OPB</th>
+                      <th className="px-3 py-2 text-right">Term</th>
+                      <th className="px-3 py-2 text-right">TU Score</th>
+                      <th className="px-3 py-2">Funder</th>
+                      <th className="px-3 py-2">Eligible</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {origDrilldownRows.map((r) => (
+                      <tr key={r.agreement_number} className="hover:bg-slate-800/60">
+                        <td className="px-3 py-1.5 font-mono text-slate-300">{r.agreement_number}</td>
+                        <td className="px-3 py-1.5 text-slate-300">{r.display_name}</td>
+                        <td className="px-3 py-1.5 text-slate-400">{r.merchant_name}</td>
+                        <td className="px-3 py-1.5 text-slate-400">{r.asset_category}</td>
+                        <td className="px-3 py-1.5 text-slate-400">{r.for_business ? "Business" : "Consumer"}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-300">{formatCurrencyCompact(r.outstanding_principal_balance)}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-400">{r.loan_term_months}m</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-400">{r.transunion_score ?? "N/A"}</td>
+                        <td className="px-3 py-1.5 text-slate-400">{r.current_funder_name}</td>
+                        <td className="px-3 py-1.5">
+                          <span className={`px-1.5 py-0.5 rounded text-xs font-medium ${r.eligible_receivable_flag ? "bg-green-900/50 text-green-400" : "bg-amber-900/50 text-amber-400"}`}>
+                            {r.eligible_receivable_flag ? "Yes" : "No"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            <div className="px-5 py-3 border-t border-slate-700 text-xs text-slate-400">
+              {origDrilldownRows.length} agreements{origDrilldownRows.length === 500 ? " (limit 500)" : ""}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

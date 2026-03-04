@@ -2473,6 +2473,112 @@ export async function queryPPRAnalytics(
   };
 }
 
+// ─── Originations Chart ──────────────────────────────────────────────────────
+
+export async function queryOriginationsChart(
+  snapDate: string,
+  rangeStart: string,
+  rangeEnd: string,
+  book: "all" | "ar" | "assetco" | "retained" = "all",
+  funder?: string,
+  bizTypes?: string[],
+  deviceType?: string,
+  manufacturer?: string,
+): Promise<import("@/types").OriginationsChartRow[]> {
+  let W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1 AND agreement_started_date IS NOT NULL AND agreement_started_date BETWEEN @rangeStart AND @rangeEnd`;
+  if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
+  if (book === "assetco")  W += ` AND assetco_receivable = 1`;
+  if (book === "retained") W += ` AND retained_receivable = 1`;
+  const p: Record<string, unknown> = { snapDate, rangeStart, rangeEnd };
+  if (funder) { p.funder = funder; W += ` AND current_funder_name = @funder`; }
+  if (bizTypes && bizTypes.length > 0 && bizTypes.length < 3) {
+    const parts: string[] = [];
+    if (bizTypes.includes("consumer"))  parts.push(`for_business IS NOT TRUE`);
+    if (bizTypes.includes("sme_unreg")) parts.push(`(for_business = TRUE AND structure_type IN ('limited_company','limited_liability_partnership'))`);
+    if (bizTypes.includes("sme_reg"))   parts.push(`(for_business = TRUE AND structure_type NOT IN ('limited_company','limited_liability_partnership'))`);
+    if (parts.length) W += ` AND (${parts.join(" OR ")})`;
+  }
+  if (deviceType)   { p.deviceType = deviceType;     W += ` AND asset_category = @deviceType`; }
+  if (manufacturer) { p.manufacturer = manufacturer; W += ` AND merchant_name = @manufacturer`; }
+
+  const rows = await runQuery<Record<string, unknown>>(`
+    SELECT
+      CAST(agreement_started_date AS STRING) AS date,
+      COUNTIF(eligible_receivable_flag = 1) AS eligible,
+      COUNTIF(eligible_receivable_flag = 0) AS ineligible
+    FROM ${PPR_TABLE}
+    WHERE ${W}
+    GROUP BY agreement_started_date
+    ORDER BY agreement_started_date
+  `, p);
+
+  return rows.map((r) => ({
+    date: String(r.date ?? ""),
+    eligible: toNumber(r.eligible),
+    ineligible: toNumber(r.ineligible),
+  }));
+}
+
+export async function queryOriginationsDrilldown(
+  snapDate: string,
+  agreementDate: string,
+  eligibility: "eligible" | "ineligible" | "all" = "all",
+  book: "all" | "ar" | "assetco" | "retained" = "all",
+  funder?: string,
+  bizTypes?: string[],
+  deviceType?: string,
+  manufacturer?: string,
+): Promise<import("@/types").OriginationsDrilldownRow[]> {
+  let W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1 AND agreement_started_date = @agreementDate`;
+  if (eligibility === "eligible")   W += ` AND eligible_receivable_flag = 1`;
+  if (eligibility === "ineligible") W += ` AND eligible_receivable_flag = 0`;
+  if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
+  if (book === "assetco")  W += ` AND assetco_receivable = 1`;
+  if (book === "retained") W += ` AND retained_receivable = 1`;
+  const p: Record<string, unknown> = { snapDate, agreementDate };
+  if (funder) { p.funder = funder; W += ` AND current_funder_name = @funder`; }
+  if (bizTypes && bizTypes.length > 0 && bizTypes.length < 3) {
+    const parts: string[] = [];
+    if (bizTypes.includes("consumer"))  parts.push(`for_business IS NOT TRUE`);
+    if (bizTypes.includes("sme_unreg")) parts.push(`(for_business = TRUE AND structure_type IN ('limited_company','limited_liability_partnership'))`);
+    if (bizTypes.includes("sme_reg"))   parts.push(`(for_business = TRUE AND structure_type NOT IN ('limited_company','limited_liability_partnership'))`);
+    if (parts.length) W += ` AND (${parts.join(" OR ")})`;
+  }
+  if (deviceType)   { p.deviceType = deviceType;     W += ` AND asset_category = @deviceType`; }
+  if (manufacturer) { p.manufacturer = manufacturer; W += ` AND merchant_name = @manufacturer`; }
+
+  const rows = await runQuery<Record<string, unknown>>(`
+    SELECT
+      agreement_number,
+      display_name,
+      merchant_name,
+      asset_category,
+      for_business,
+      outstanding_principal_balance,
+      loan_term_months,
+      transunion_score,
+      current_funder_name,
+      eligible_receivable_flag
+    FROM ${PPR_TABLE}
+    WHERE ${W}
+    ORDER BY outstanding_principal_balance DESC
+    LIMIT 500
+  `, p);
+
+  return rows.map((r) => ({
+    agreement_number: String(r.agreement_number ?? ""),
+    display_name: String(r.display_name ?? ""),
+    merchant_name: String(r.merchant_name ?? ""),
+    asset_category: String(r.asset_category ?? ""),
+    for_business: Boolean(r.for_business),
+    outstanding_principal_balance: toNumber(r.outstanding_principal_balance),
+    loan_term_months: toNumber(r.loan_term_months),
+    transunion_score: r.transunion_score != null ? toNumber(r.transunion_score) : null,
+    current_funder_name: String(r.current_funder_name ?? ""),
+    eligible_receivable_flag: toNumber(r.eligible_receivable_flag),
+  }));
+}
+
 // ─── Covenant PPR export ────────────────────────────────────────────────────────
 
 export async function queryCovenantPPRExport(covenant: string, date: string): Promise<Record<string, unknown>[]> {

@@ -454,3 +454,24 @@ export interface AnalyticsDrilldownRow {
   transunion_score: number | null;
   current_funder_name: string;
 }
+
+// ─── Originations Chart ───────────────────────────────────────────────────────
+
+export interface OriginationsChartRow {
+  date: string;        // YYYY-MM-DD
+  eligible: number;
+  ineligible: number;
+}
+
+export interface OriginationsDrilldownRow {
+  agreement_number: string;
+  display_name: string;
+  merchant_name: string;
+  asset_category: string;
+  for_business: boolean;
+  outstanding_principal_balance: number;
+  loan_term_months: number;
+  transunion_score: number | null;
+  current_funder_name: string;
+  eligible_receivable_flag: number;
+}
