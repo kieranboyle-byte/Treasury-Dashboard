@@ -265,7 +265,7 @@ function SnapshotKPIs({ snap, label, viewMode }: { snap: PPRAnalyticsSnapshot; l
   return (
     <div>
       <p className="text-xs text-slate-500 mb-2 font-medium">{label}</p>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
         <KPICard label="Agreements" value={snap.totalCount.toLocaleString()} />
         <KPICard
           label={isBb ? "Borrowing Base" : "Pool Balance"}
@@ -273,8 +273,6 @@ function SnapshotKPIs({ snap, label, viewMode }: { snap: PPRAnalyticsSnapshot; l
           sub={isBb ? "BB Limit Total" : "Outstanding Principal"}
         />
         <KPICard label="Residual Value" value={formatCurrencyCompact(snap.totalRv)} sub="Current RV Net" />
-        <KPICard label="Eligible" value={formatPercent(eligPct)} sub={`${snap.eligibleCount.toLocaleString()} agreements`} />
-        <KPICard label="Current" value={formatPercent(currPct)} sub="0 payments in arrears" />
       </div>
     </div>
   );
@@ -1085,6 +1083,7 @@ export default function AnalyticsPage() {
                   <thead className="sticky top-0 bg-slate-800 text-slate-400 uppercase tracking-wide">
                     <tr>
                       <th className="px-3 py-2">Agreement #</th>
+                      <th className="px-3 py-2">Started</th>
                       <th className="px-3 py-2">Customer</th>
                       <th className="px-3 py-2">Merchant</th>
                       <th className="px-3 py-2">Asset Cat.</th>
@@ -1100,6 +1099,7 @@ export default function AnalyticsPage() {
                     {origDrilldownRows.map((r) => (
                       <tr key={r.agreement_number} className="hover:bg-slate-800/60">
                         <td className="px-3 py-1.5 font-mono text-slate-300">{r.agreement_number}</td>
+                        <td className="px-3 py-1.5 tabular-nums text-slate-400">{r.agreement_started_date ? (() => { const d = new Date(r.agreement_started_date + "T00:00:00"); return `${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })} ${d.getFullYear()}`; })() : "—"}</td>
                         <td className="px-3 py-1.5 text-slate-300">{r.display_name}</td>
                         <td className="px-3 py-1.5 text-slate-400">{r.merchant_name}</td>
                         <td className="px-3 py-1.5 text-slate-400">{r.asset_category}</td>

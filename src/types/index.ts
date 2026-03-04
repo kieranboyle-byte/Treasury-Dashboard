@@ -474,4 +474,5 @@ export interface OriginationsDrilldownRow {
   transunion_score: number | null;
   current_funder_name: string;
   eligible_receivable_flag: number;
+  agreement_started_date: string;
 }

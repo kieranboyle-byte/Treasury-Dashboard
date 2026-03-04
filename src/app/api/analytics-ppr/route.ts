@@ -59,7 +59,7 @@ export async function GET(request: NextRequest) {
   try {
     const cached = getCached<Record<string, unknown>[]>(cacheKey);
     const rows = cached ?? await withRetry(() =>
-      getAnalyticsPPRExport(date, population, chart, safeBand, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer)
+      getAnalyticsPPRExport(date, population, chart, safeBand, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, format === "json")
     );
     if (!cached) setCache(cacheKey, rows, 30 * 60 * 1000);
 

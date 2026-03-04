@@ -44,15 +44,16 @@ export async function GET(request: NextRequest) {
     if (!DATE_RE.test(agreementDate)) {
       return NextResponse.json({ error: "Invalid agreementDate" }, { status: 400 });
     }
-    const cacheKey = `orig-drilldown:${date}:${agreementDate}:${eligibility}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}`;
+    const narrow = format !== "csv";
+    const cacheKey = `orig-drilldown:${date}:${agreementDate}:${eligibility}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${narrow ? "narrow" : "full"}`;
     try {
-      const cached = getCached<import("@/types").OriginationsDrilldownRow[]>(cacheKey);
+      const cached = getCached<Record<string, unknown>[]>(cacheKey);
       const rows = cached ?? await withRetry(() =>
-        queryOriginationsDrilldown(date, agreementDate, eligibility as "eligible" | "ineligible" | "all", book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer)
+        queryOriginationsDrilldown(date, agreementDate, eligibility as "eligible" | "ineligible" | "all", book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, narrow)
       );
       if (!cached) setCache(cacheKey, rows, 30 * 60 * 1000);
       if (format === "csv") {
-        const csv = convertToCSV(rows as unknown as Record<string, unknown>[]);
+        const csv = convertToCSV(rows as Record<string, unknown>[]);
         const fname = `originations-${agreementDate}-${eligibility}.csv`;
         return new NextResponse(csv, { headers: { ...CACHE_HEADERS, "Content-Type": "text/csv", "Content-Disposition": `attachment; filename="${fname}"` } });
       }

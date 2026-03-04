@@ -2528,7 +2528,8 @@ export async function queryOriginationsDrilldown(
   bizTypes?: string[],
   deviceType?: string,
   manufacturer?: string,
-): Promise<import("@/types").OriginationsDrilldownRow[]> {
+  narrow = true, // true = drilldown columns (JSON); false = SELECT * (CSV)
+): Promise<Record<string, unknown>[]> {
   let W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1 AND agreement_started_date = @agreementDate`;
   if (eligibility === "eligible")   W += ` AND eligible_receivable_flag = 1`;
   if (eligibility === "ineligible") W += ` AND eligible_receivable_flag = 0`;
@@ -2547,23 +2548,23 @@ export async function queryOriginationsDrilldown(
   if (deviceType)   { p.deviceType = deviceType;     W += ` AND asset_category = @deviceType`; }
   if (manufacturer) { p.manufacturer = manufacturer; W += ` AND merchant_name = @manufacturer`; }
 
+  const selectCols = narrow
+    ? `agreement_number, display_name, merchant_name, asset_category, for_business,
+       outstanding_principal_balance, loan_term_months, transunion_score,
+       current_funder_name, eligible_receivable_flag,
+       CAST(agreement_started_date AS STRING) AS agreement_started_date`
+    : `*`;
+  const limitRows = narrow ? 500 : 25000;
+
   const rows = await runQuery<Record<string, unknown>>(`
-    SELECT
-      agreement_number,
-      display_name,
-      merchant_name,
-      asset_category,
-      for_business,
-      outstanding_principal_balance,
-      loan_term_months,
-      transunion_score,
-      current_funder_name,
-      eligible_receivable_flag
+    SELECT ${selectCols}
     FROM ${PPR_TABLE}
     WHERE ${W}
     ORDER BY outstanding_principal_balance DESC
-    LIMIT 500
+    LIMIT ${limitRows}
   `, p);
+
+  if (!narrow) return rows;
 
   return rows.map((r) => ({
     agreement_number: String(r.agreement_number ?? ""),
@@ -2576,6 +2577,7 @@ export async function queryOriginationsDrilldown(
     transunion_score: r.transunion_score != null ? toNumber(r.transunion_score) : null,
     current_funder_name: String(r.current_funder_name ?? ""),
     eligible_receivable_flag: toNumber(r.eligible_receivable_flag),
+    agreement_started_date: String(r.agreement_started_date ?? ""),
   }));
 }
 
@@ -2696,6 +2698,7 @@ export async function queryAnalyticsPPRExport(
   bizTypes?: string[],
   deviceType?: string,
   manufacturer?: string,
+  narrow = false, // true = drilldown columns only (JSON); false = SELECT * (CSV)
 ): Promise<Record<string, unknown>[]> {
   const queryParams: Record<string, unknown> = { date };
   let W = `_snapshot_date = @date`;
@@ -2736,8 +2739,14 @@ export async function queryAnalyticsPPRExport(
     }
   }
 
+  const selectCols = narrow
+    ? `agreement_number, display_name, merchant_name, asset_category, for_business,
+       outstanding_principal_balance, current_residual_value_net, advance_rate,
+       transunion_score, current_funder_name`
+    : `*`;
+
   const sql = `
-    SELECT *
+    SELECT ${selectCols}
     FROM ${PPR_TABLE}
     WHERE ${W}
     ORDER BY agreement_number
