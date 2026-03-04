@@ -1976,6 +1976,26 @@ export function generateForecast(
   // weekday/weekend).  This preserves real patterns: e.g. Tue/Wed are
   // high-origination days, Mon/Fri are quieter, Sat/Sun are near-zero.
   //
+  // ── Outlier exclusion bounds for daily BBL changes ───────────────────────
+  // Month-end amortisation spikes (e.g. Feb 28 payments landing on the next
+  // business day), data quality blips, and other anomalies produce extreme
+  // daily changes that distort per-DOW averages and monthly seasonality.
+  // Use IQR × 3 (conservative Tukey fence) to detect and skip outlier days
+  // in all downstream training stat computations.
+  let hbOutlierLo = -Infinity, hbOutlierHi = Infinity;
+  {
+    const changes: number[] = [];
+    for (let i = 1; i < sorted.length; i++) {
+      changes.push((sorted[i].bbl_total - sorted[i - 1].bbl_total) - sorted[i].defaults);
+    }
+    const s = [...changes].sort((a, b) => a - b);
+    const q1 = s[Math.floor(s.length * 0.25)] ?? 0;
+    const q3 = s[Math.floor(s.length * 0.75)] ?? 0;
+    const iqr = q3 - q1;
+    hbOutlierLo = q1 - 3 * iqr;
+    hbOutlierHi = q3 + 3 * iqr;
+  }
+
   // IMPORTANT: snapshot_date reflects the PREVIOUS day's state.  A row with
   // snapshot_date=Saturday captures Friday's activity.  So the BBL change
   // between snapshot[i-1] and snapshot[i] happened on the day BEFORE
@@ -1991,6 +2011,7 @@ export function generateForecast(
       // Subtract defaults from the daily change to simulate BBL-like behaviour.
       const rawChange = sorted[i].bbl_total - sorted[i - 1].bbl_total;
       const actualChange = rawChange - sorted[i].defaults;
+      if (actualChange < hbOutlierLo || actualChange > hbOutlierHi) continue;
       const w = Math.exp(-alpha * (sorted.length - 1 - i));
       const [y_, m_, d_] = sorted[i].snapshot_date.split("-").map(Number);
       // Activity day = snapshot_date - 1 day
@@ -2029,6 +2050,8 @@ export function generateForecast(
 
     for (let i = 1; i < sorted.length; i++) {
       const row = sorted[i];
+      const netChange = (row.bbl_total - sorted[i - 1].bbl_total) - row.defaults;
+      if (netChange < hbOutlierLo || netChange > hbOutlierHi) continue;
       const w = Math.exp(-alpha * (sorted.length - 1 - i));
       const [y_, m_, d_] = row.snapshot_date.split("-").map(Number);
       const activityDate = new Date(Date.UTC(y_, m_ - 1, d_ - 1));
@@ -2196,6 +2219,7 @@ export function generateForecast(
       // Same default adjustment as observedNetByDow
       const rawChange = sorted[i].bbl_total - sorted[i - 1].bbl_total;
       const actualChange = rawChange - sorted[i].defaults;
+      if (actualChange < hbOutlierLo || actualChange > hbOutlierHi) continue;
       const w = Math.exp(-alpha * (sorted.length - 1 - i));
       const [y_, m_, d_] = sorted[i].snapshot_date.split("-").map(Number);
       // Activity day = snapshot_date - 1
