@@ -319,6 +319,9 @@ export default function AnalyticsPage() {
   const [origDrilldownLoading, setOrigDrilldownLoading] = useState(false);
   const [origDrilldownError, setOrigDrilldownError] = useState<string | null>(null);
 
+  // Stable key for bizTypes Set (for useEffect deps)
+  const bizTypesKey = useMemo(() => [...bizTypes].sort().join(","), [bizTypes]);
+
   // Load available dates
   useEffect(() => {
     const controller = new AbortController();
@@ -347,7 +350,7 @@ export default function AnalyticsPage() {
     if (date2) params.set("date2", date2);
     if (funder !== "all") params.set("funder", funder);
     // Send bizTypes only when a strict subset is selected (not all 3)
-    if (bizTypes.size > 0 && bizTypes.size < 3) params.set("bizTypes", [...bizTypes].join(","));
+    if (bizTypesKey && bizTypesKey.split(",").length < 3) params.set("bizTypes", bizTypesKey);
     if (deviceType !== "all") params.set("deviceType", deviceType);
     // manufacturer reset on each run — don't send it here
 
@@ -356,11 +359,14 @@ export default function AnalyticsPage() {
       .then((d: PPRAnalyticsResponse) => { setData(d); setIsLoading(false); })
       .catch((err) => { setFetchError(err.message || "Failed to load"); setIsLoading(false); });
 
-    // Originations chart — compute date range
+  }, [date1, date2, population, book, funder, bizTypesKey, deviceType]);
+
+  // Originations fetch — called on first run and whenever filters change live
+  const fetchOriginations = useCallback(() => {
+    if (!date1) return;
     const rangeEnd = date1;
     const rangeStart = (() => {
-      if (date2) return date2 < date1 ? date2 : date1 === date2 ? date1 : date1;
-      // Default: 90 days before date1
+      if (date2) return date2 < date1 ? date2 : date1;
       const d = new Date(date1 + "T00:00:00");
       d.setDate(d.getDate() - 90);
       return d.toISOString().slice(0, 10);
@@ -369,13 +375,20 @@ export default function AnalyticsPage() {
     setOriginationsLoading(true);
     const origParams = new URLSearchParams({ date: date1, rangeStart, rangeEnd, book });
     if (funder !== "all") origParams.set("funder", funder);
-    if (bizTypes.size > 0 && bizTypes.size < 3) origParams.set("bizTypes", [...bizTypes].join(","));
+    if (bizTypesKey && bizTypesKey.split(",").length < 3) origParams.set("bizTypes", bizTypesKey);
     if (deviceType !== "all") origParams.set("deviceType", deviceType);
     fetch(`/api/analytics-originations?${origParams.toString()}`)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d: { rows: OriginationsChartRow[] }) => { setOriginationsData(d.rows ?? []); setOriginationsLoading(false); })
       .catch(() => { setOriginationsLoading(false); });
-  }, [date1, date2, population, book, funder, bizTypes, deviceType]);
+  }, [date1, date2, book, funder, bizTypesKey, deviceType]);
+
+  // Live-update originations when filters change (only after first run)
+  useEffect(() => {
+    if (!hasRun) return;
+    fetchOriginations();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchOriginations]);
 
   const snap1 = data?.date1;
   const snap2 = data?.date2;
@@ -403,11 +416,11 @@ export default function AnalyticsPage() {
     if (chart) p.chart = chart;
     if (band)  p.band  = band;
     if (funder !== "all")     p.funder = funder;
-    if (bizTypes.size > 0 && bizTypes.size < 3) p.bizTypes = [...bizTypes].join(",");
+    if (bizTypesKey && bizTypesKey.split(",").length < 3) p.bizTypes = bizTypesKey;
     if (deviceType !== "all") p.deviceType = deviceType;
     if (manufacturer !== "all") p.manufacturer = manufacturer;
     return new URLSearchParams(p);
-  }, [population, book, funder, bizTypes, deviceType, manufacturer]);
+  }, [population, book, funder, bizTypesKey, deviceType, manufacturer]);
 
   // Full PPR export for ChartCard buttons (no band filter)
   const exportFullPPR = (snapDate: string) => () => {
@@ -450,7 +463,7 @@ export default function AnalyticsPage() {
     setOrigDrilldownRows([]);
     const p = new URLSearchParams({ date: date1, agreementDate: origDate, eligibility, book });
     if (funder !== "all") p.set("funder", funder);
-    if (bizTypes.size > 0 && bizTypes.size < 3) p.set("bizTypes", [...bizTypes].join(","));
+    if (bizTypesKey && bizTypesKey.split(",").length < 3) p.set("bizTypes", bizTypesKey);
     if (deviceType !== "all") p.set("deviceType", deviceType);
     fetch(`/api/analytics-originations?${p.toString()}`)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
@@ -459,7 +472,7 @@ export default function AnalyticsPage() {
         setOrigDrilldownLoading(false);
       })
       .catch((err: Error) => { setOrigDrilldownError(err.message || "Failed to load"); setOrigDrilldownLoading(false); });
-  }, [date1, book, funder, bizTypes, deviceType]);
+  }, [date1, book, funder, bizTypesKey, deviceType]);
 
   const ineligHeight = useMemo(() => {
     const count = snap1?.ineligibleReasons.length ?? 6;
@@ -647,6 +660,55 @@ export default function AnalyticsPage() {
           </div>
         )}
       </div>
+
+      {/* ── Originations (top of page) ── */}
+      {hasRun && (
+        <>
+          <SectionHeader title="Originations" />
+          <ChartCard title="Daily Originations by Start Date">
+            {originationsLoading ? (
+              <div className="flex items-center justify-center h-48"><Spinner /></div>
+            ) : originationsData.length === 0 ? (
+              <div className="flex items-center justify-center h-48 text-slate-500 text-sm">No originations in range</div>
+            ) : (
+              <ResponsiveContainer width="100%" height={260}>
+                <BarChart data={originationsData} margin={{ top: 4, right: 8, left: 8, bottom: 40 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
+                  <XAxis
+                    dataKey="date"
+                    tick={{ fill: "#94a3b8", fontSize: 11 }}
+                    angle={-45}
+                    textAnchor="end"
+                    interval="preserveStartEnd"
+                    tickFormatter={(v: string) => {
+                      const d = new Date(v + "T00:00:00");
+                      return `${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })}`;
+                    }}
+                  />
+                  <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} width={36} allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: 6, fontSize: 12 }}
+                    labelStyle={{ color: "#e2e8f0" }}
+                    itemStyle={{ color: "#94a3b8" }}
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    formatter={(value: any, name: any) => [value, name === "eligible" ? "Eligible" : "Ineligible"]}
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    labelFormatter={(label: any) => {
+                      const d = new Date(String(label) + "T00:00:00");
+                      return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+                    }}
+                  />
+                  <Legend formatter={(v) => v === "eligible" ? "Eligible" : "Ineligible"} wrapperStyle={{ fontSize: 12, color: "#94a3b8", paddingTop: 8 }} />
+                  <Bar dataKey="eligible" stackId="a" fill="#3b82f6" cursor="pointer"
+                    onClick={(_: unknown, index: number) => { const row = originationsData[index]; if (row) openOrigDrilldown(row.date, "eligible"); }} />
+                  <Bar dataKey="ineligible" stackId="a" fill="#f59e0b" cursor="pointer" radius={[3, 3, 0, 0]}
+                    onClick={(_: unknown, index: number) => { const row = originationsData[index]; if (row) openOrigDrilldown(row.date, "ineligible"); }} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </ChartCard>
+        </>
+      )}
 
       {/* ── Error ── */}
       {fetchError && <ErrorBanner message={`Analytics failed: ${fetchError}`} onRetry={handleRun} />}
@@ -970,55 +1032,6 @@ export default function AnalyticsPage() {
         </>
       )}
 
-      {/* ── Originations ── */}
-      {hasRun && snap1 && (
-        <>
-          <SectionHeader title="Originations" />
-          <ChartCard title="Daily Originations by Start Date">
-            {originationsLoading ? (
-              <div className="flex items-center justify-center h-48"><Spinner /></div>
-            ) : originationsData.length === 0 ? (
-              <div className="flex items-center justify-center h-48 text-slate-500 text-sm">No originations in range</div>
-            ) : (
-              <ResponsiveContainer width="100%" height={260}>
-                <BarChart data={originationsData} margin={{ top: 4, right: 8, left: 8, bottom: 40 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
-                  <XAxis
-                    dataKey="date"
-                    tick={{ fill: "#94a3b8", fontSize: 11 }}
-                    angle={-45}
-                    textAnchor="end"
-                    interval="preserveStartEnd"
-                    tickFormatter={(v: string) => {
-                      const d = new Date(v + "T00:00:00");
-                      return `${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })}`;
-                    }}
-                  />
-                  <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} width={36} allowDecimals={false} />
-                  <Tooltip
-                    contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: 6, fontSize: 12 }}
-                    labelStyle={{ color: "#e2e8f0" }}
-                    itemStyle={{ color: "#94a3b8" }}
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    formatter={(value: any, name: any) => [value, name === "eligible" ? "Eligible" : "Ineligible"]}
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    labelFormatter={(label: any) => {
-                      const d = new Date(String(label) + "T00:00:00");
-                      return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-                    }}
-                  />
-                  <Legend formatter={(v) => v === "eligible" ? "Eligible" : "Ineligible"} wrapperStyle={{ fontSize: 12, color: "#94a3b8", paddingTop: 8 }} />
-                  <Bar dataKey="eligible" stackId="a" fill="#3b82f6" cursor="pointer"
-                    onClick={(_: unknown, index: number) => { const row = originationsData[index]; if (row) openOrigDrilldown(row.date, "eligible"); }} />
-                  <Bar dataKey="ineligible" stackId="a" fill="#f59e0b" cursor="pointer" radius={[3, 3, 0, 0]}
-                    onClick={(_: unknown, index: number) => { const row = originationsData[index]; if (row) openOrigDrilldown(row.date, "ineligible"); }} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </ChartCard>
-        </>
-      )}
-
       {/* ── Analytics Drilldown Modal ── */}
       {drilldown && (
         <AnalyticsDrilldownModal
@@ -1044,7 +1057,21 @@ export default function AnalyticsPage() {
                 <h2 className="text-base font-semibold text-white">
                   Originations — {(() => { const d = new Date(origDrilldown.date + "T00:00:00"); return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); })()}
                 </h2>
-                <p className="text-xs text-slate-400 mt-0.5 capitalize">{origDrilldown.eligibility === "all" ? "All fundable" : origDrilldown.eligibility} agreements</p>
+                <div className="flex gap-1 mt-1.5">
+                  {(["eligible", "ineligible", "all"] as const).map((e) => (
+                    <button
+                      key={e}
+                      onClick={() => openOrigDrilldown(origDrilldown.date, e)}
+                      className={`px-2.5 py-0.5 rounded text-xs font-medium transition-colors ${
+                        origDrilldown.eligibility === e
+                          ? e === "eligible" ? "bg-blue-600 text-white" : e === "ineligible" ? "bg-amber-600 text-white" : "bg-slate-600 text-white"
+                          : "bg-slate-800 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {e === "eligible" ? "Eligible" : e === "ineligible" ? "Ineligible" : "All"}
+                    </button>
+                  ))}
+                </div>
               </div>
               <button onClick={() => setOrigDrilldown(null)} className="text-slate-400 hover:text-white text-xl leading-none">✕</button>
             </div>
@@ -1097,7 +1124,7 @@ export default function AnalyticsPage() {
               {origDrilldown && (() => {
                 const p = new URLSearchParams({ date: date1, agreementDate: origDrilldown.date, eligibility: origDrilldown.eligibility, book, format: "csv" });
                 if (funder !== "all") p.set("funder", funder);
-                if (bizTypes.size > 0 && bizTypes.size < 3) p.set("bizTypes", [...bizTypes].join(","));
+                if (bizTypesKey && bizTypesKey.split(",").length < 3) p.set("bizTypes", bizTypesKey);
                 if (deviceType !== "all") p.set("deviceType", deviceType);
                 return (
                   <a href={`/api/analytics-originations?${p.toString()}`} download className="text-xs px-2 py-1 font-medium text-white bg-blue-700 rounded hover:bg-blue-600 transition-colors">
