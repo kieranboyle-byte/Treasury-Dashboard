@@ -2393,6 +2393,155 @@ export async function queryPPRAnalytics(
   };
 }
 
+// ─── Covenant PPR export ────────────────────────────────────────────────────────
+
+export async function queryCovenantPPRExport(covenant: string, date: string): Promise<Record<string, unknown>[]> {
+  const ctes: string[] = [];
+
+  if (needsTopVendorCTE(covenant)) {
+    ctes.push(`top_vendor AS (
+      SELECT merchant_name
+      FROM ${PPR_TABLE}
+      WHERE _snapshot_date = @date AND fundable_receivable_flag = 1 AND merchant_name != 'Raylo'
+      GROUP BY merchant_name
+      ORDER BY SUM(fundable_receivables_balance) DESC
+      LIMIT 1
+    )`);
+  }
+
+  if (needsDealCountCTE(covenant)) {
+    ctes.push(`deal_counts AS (
+      SELECT customer_number, COUNT(*) AS deal_count
+      FROM ${PPR_TABLE}
+      WHERE _snapshot_date = @date AND fundable_receivable_flag = 1 AND for_business = TRUE
+      GROUP BY customer_number
+    )`);
+  }
+
+  const filter = getDrilldownFilter(covenant);
+  ctes.push(`covenant_agreements AS (
+    SELECT agreement_number
+    FROM ${PPR_TABLE}
+    WHERE _snapshot_date = @date AND ${filter}
+  )`);
+
+  const sql = `
+    WITH ${ctes.join(",\n")}
+    SELECT p.*
+    FROM ${PPR_TABLE} p
+    INNER JOIN covenant_agreements ca ON p.agreement_number = ca.agreement_number
+    WHERE p._snapshot_date = @date
+    ORDER BY p.agreement_number
+    LIMIT 25000
+  `;
+
+  return runQuery<Record<string, unknown>>(sql, { date });
+}
+
+// ─── Analytics PPR export ───────────────────────────────────────────────────────
+
+const ANALYTICS_BAND_FILTERS: Record<string, Record<string, string>> = {
+  tu_score: {
+    "< 551":   "(transunion_score >= 0 AND transunion_score <= 900 AND transunion_score < 551)",
+    "551–600": "(transunion_score >= 551 AND transunion_score < 601)",
+    "601–650": "(transunion_score >= 601 AND transunion_score < 651)",
+    "651–700": "(transunion_score >= 651 AND transunion_score < 701)",
+    "701–750": "(transunion_score >= 701 AND transunion_score < 751)",
+    "751+":    "(transunion_score >= 751 AND NOT (transunion_score < 0 OR transunion_score > 900))",
+    "N/A":     "(transunion_score < 0 OR transunion_score > 900)",
+  },
+  raylo_score: {
+    "No Score": "raylo_score IS NULL",
+    "< 500":    "(raylo_score IS NOT NULL AND raylo_score < 500)",
+    "500–549":  "(raylo_score >= 500 AND raylo_score < 550)",
+    "550–599":  "(raylo_score >= 550 AND raylo_score < 600)",
+    "600–649":  "(raylo_score >= 600 AND raylo_score < 650)",
+    "650+":     "raylo_score >= 650",
+  },
+  arrears: {
+    "Current":     "payments_in_arrears = 0",
+    "1 Payment":   "payments_in_arrears = 1",
+    "2 Payments":  "payments_in_arrears = 2",
+    "3+ Payments": "payments_in_arrears >= 3",
+  },
+  eligibility: {
+    "Eligible":   "eligible_receivable_flag = 1",
+    "Ineligible": "eligible_receivable_flag = 0",
+  },
+  business: {
+    "Consumer":          "for_business IS NOT TRUE",
+    "SME \u2013 Unregulated": "for_business IS TRUE AND structure_type IN ('limited_company','limited_liability_partnership')",
+    "SME \u2013 Regulated":   "for_business IS TRUE AND structure_type NOT IN ('limited_company','limited_liability_partnership')",
+  },
+  inelig_reason: {
+    "2+ Payments in Arrears":  "not_greater_than_2_pia_flag = 0",
+    "TU Score":                "transunion_score_flag = 0",
+    "Raylo Score":             "raylo_score_flag = 0",
+    "Asset Returned":          "asset_return_flag = 0",
+    "Defaulted":               "not_defaulted_flag = 0",
+    "Settled":                 "is_settled_flag = 0",
+    "Non-Qualifying Equipment":"qualifying_equipment_type_flag = 0",
+    "Term > 36m":              "max_original_term_36_flag = 0",
+    "NOSIAS":                  "non_remediated_nosias_flag = 0",
+    "Deceased":                "deceased_flag = 0",
+    "Own Book":                "rgl_own_book_perch_flag = 0",
+    "FPC Provider":            "eligible_fpc_provider_flag = 0",
+    "Ltd Company Ineligible":  "eligible_ltd_company_flag = 0",
+    "Balance Max":             "origination_balance_max_flag = 0",
+    "Employee":                "not_an_employee_flag = 0",
+    "Withdrawn":               "withdrawn_receivable_flag = 0",
+  },
+  seasoning: {
+    "0–6m": "DATE_DIFF(PARSE_DATE('%Y-%m-%d', @date), agreement_started_date, MONTH) < 6",
+    "6–12m": "(DATE_DIFF(PARSE_DATE('%Y-%m-%d', @date), agreement_started_date, MONTH) >= 6 AND DATE_DIFF(PARSE_DATE('%Y-%m-%d', @date), agreement_started_date, MONTH) < 12)",
+    "1–2y":  "(DATE_DIFF(PARSE_DATE('%Y-%m-%d', @date), agreement_started_date, MONTH) >= 12 AND DATE_DIFF(PARSE_DATE('%Y-%m-%d', @date), agreement_started_date, MONTH) < 24)",
+    "2–3y":  "(DATE_DIFF(PARSE_DATE('%Y-%m-%d', @date), agreement_started_date, MONTH) >= 24 AND DATE_DIFF(PARSE_DATE('%Y-%m-%d', @date), agreement_started_date, MONTH) < 36)",
+    "3y+":   "DATE_DIFF(PARSE_DATE('%Y-%m-%d', @date), agreement_started_date, MONTH) >= 36",
+  },
+};
+
+export async function queryAnalyticsPPRExport(
+  date: string,
+  population: string,
+  chart?: string,
+  band?: string,
+): Promise<Record<string, unknown>[]> {
+  const queryParams: Record<string, unknown> = { date };
+  let W = `_snapshot_date = @date AND fundable_receivable_flag = 1`;
+  if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
+  if (population === "ineligible") W += ` AND eligible_receivable_flag = 0`;
+
+  if (chart && band) {
+    const staticMap = ANALYTICS_BAND_FILTERS[chart];
+    if (staticMap) {
+      const filter = staticMap[band];
+      if (filter) W += ` AND ${filter}`;
+    } else if (chart === "asset_category") {
+      queryParams.band = band;
+      W += ` AND asset_category = @band`;
+    } else if (chart === "manufacturer") {
+      queryParams.band = band;
+      W += ` AND manufacturer = @band`;
+    } else if (chart === "term") {
+      const termNum = parseInt(band.replace(/m$/i, ""), 10);
+      if (!isNaN(termNum)) {
+        queryParams.termNum = termNum;
+        W += ` AND loan_term_months = @termNum`;
+      }
+    }
+  }
+
+  const sql = `
+    SELECT *
+    FROM ${PPR_TABLE}
+    WHERE ${W}
+    ORDER BY agreement_number
+    LIMIT 25000
+  `;
+
+  return runQuery<Record<string, unknown>>(sql, queryParams);
+}
+
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
 /** BQ returns NUMERIC as strings and DATE as { value: "YYYY-MM-DD" }. Normalise. */

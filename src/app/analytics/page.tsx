@@ -48,10 +48,20 @@ function SectionHeader({ title }: { title: string }) {
 
 // ── Chart card wrapper ────────────────────────────────────────────────────────
 
-function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
+function ChartCard({ title, children, onExportPPR }: { title: string; children: React.ReactNode; onExportPPR?: () => void }) {
   return (
     <div className="bg-slate-800/60 border border-slate-700 rounded-lg p-4">
-      <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wide mb-3">{title}</h3>
+      <div className="flex items-center justify-between mb-3">
+        <h3 className="text-xs font-semibold text-slate-400 uppercase tracking-wide">{title}</h3>
+        {onExportPPR && (
+          <button
+            onClick={onExportPPR}
+            className="text-xs text-blue-400 hover:text-blue-300 transition-colors shrink-0 ml-2"
+          >
+            Export PPR
+          </button>
+        )}
+      </div>
       {children}
     </div>
   );
@@ -131,12 +141,15 @@ interface DistChartProps {
   pctTotal2?: number;
   // Balance mode: show raw £ values instead of counts
   valueKey?: "count" | "balance";
+  // Bar click → export PPR for that band on that date
+  onBarClick?: (band: string, dateKey: "date1" | "date2") => void;
 }
 
 function DistChart({
   bands1, bands2, label1, label2,
   layout = "horizontal", colorFn, height = 220,
   pctTotal1, pctTotal2, valueKey = "count",
+  onBarClick,
 }: DistChartProps) {
   const isPct = pctTotal1 != null;
   const isBalance = valueKey === "balance" && !isPct;
@@ -172,6 +185,12 @@ function DistChart({
     );
   };
 
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const barClick1 = onBarClick ? (data: any) => onBarClick(String(data?.band ?? ""), "date1") : undefined;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const barClick2 = onBarClick ? (data: any) => onBarClick(String(data?.band ?? ""), "date2") : undefined;
+  const barCursor = onBarClick ? "pointer" : undefined;
+
   if (layout === "vertical") {
     return (
       <ResponsiveContainer width="100%" height={height}>
@@ -181,13 +200,13 @@ function DistChart({
           <YAxis type="category" dataKey="band" tick={{ fill: "#cbd5e1", fontSize: 11 }} width={170} />
           <Tooltip content={renderTooltip} />
           {isComparison && <Legend wrapperStyle={{ fontSize: 11, color: "#94a3b8" }} />}
-          <Bar dataKey="date1" name={label1} fill={C1} radius={[0, 2, 2, 0]} maxBarSize={18}>
+          <Bar dataKey="date1" name={label1} fill={C1} radius={[0, 2, 2, 0]} maxBarSize={18} onClick={barClick1} cursor={barCursor}>
             {!isComparison && colorFn && data.map((entry, i) => (
               <Cell key={i} fill={colorFn(String(entry.band), i)} />
             ))}
           </Bar>
           {isComparison && (
-            <Bar dataKey="date2" name={label2} fill={C2} radius={[0, 2, 2, 0]} maxBarSize={18} />
+            <Bar dataKey="date2" name={label2} fill={C2} radius={[0, 2, 2, 0]} maxBarSize={18} onClick={barClick2} cursor={barCursor} />
           )}
         </BarChart>
       </ResponsiveContainer>
@@ -202,13 +221,13 @@ function DistChart({
         <YAxis tick={{ fill: "#94a3b8", fontSize: 10 }} tickFormatter={numFmt} width={60} />
         <Tooltip content={renderTooltip} />
         {isComparison && <Legend wrapperStyle={{ fontSize: 11, color: "#94a3b8" }} />}
-        <Bar dataKey="date1" name={label1} fill={C1} radius={[2, 2, 0, 0]} maxBarSize={40}>
+        <Bar dataKey="date1" name={label1} fill={C1} radius={[2, 2, 0, 0]} maxBarSize={40} onClick={barClick1} cursor={barCursor}>
           {!isComparison && colorFn && data.map((entry, i) => (
             <Cell key={i} fill={colorFn(String(entry.band), i)} />
           ))}
         </Bar>
         {isComparison && (
-          <Bar dataKey="date2" name={label2} fill={C2} radius={[2, 2, 0, 0]} maxBarSize={40} />
+          <Bar dataKey="date2" name={label2} fill={C2} radius={[2, 2, 0, 0]} maxBarSize={40} onClick={barClick2} cursor={barCursor} />
         )}
       </BarChart>
     </ResponsiveContainer>
@@ -302,6 +321,15 @@ export default function AnalyticsPage() {
   const opbTotal2 = isPct ? snap2?.totalBalance : undefined;
   const opbBookTotal1 = isPct ? snap1?.bookTotalBalance : undefined;
   const opbBookTotal2 = isPct ? snap2?.bookTotalBalance : undefined;
+
+  // Export helpers — these are used in JSX below
+  const exportFullPPR = (snapDate: string) => () => {
+    window.location.href = `/api/analytics-ppr?${new URLSearchParams({ date: snapDate, population }).toString()}`;
+  };
+  const exportBandPPR = (chartType: string) => (band: string, dateKey: "date1" | "date2") => {
+    const d = dateKey === "date2" && snap2 ? snap2.snapDate : (snap1?.snapDate ?? date1);
+    window.location.href = `/api/analytics-ppr?${new URLSearchParams({ date: d, population, chart: chartType, band }).toString()}`;
+  };
 
   const ineligHeight = useMemo(() => {
     const count = snap1?.ineligibleReasons.length ?? 6;
@@ -435,47 +463,51 @@ export default function AnalyticsPage() {
           ════════════════════════════════════════════════════════ */}
           <SectionHeader title="Credit Quality" />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <ChartCard title="TransUnion Score Distribution">
+            <ChartCard title="TransUnion Score Distribution" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.tuScoreBands}
                 bands2={snap2?.tuScoreBands}
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
+                onBarClick={exportBandPPR("tu_score")}
               />
             </ChartCard>
-            <ChartCard title="Raylo Score Distribution">
+            <ChartCard title="Raylo Score Distribution" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.rayloScoreBands}
                 bands2={snap2?.rayloScoreBands}
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
+                onBarClick={exportBandPPR("raylo_score")}
               />
             </ChartCard>
             {!isPct && <>
-              <ChartCard title="TransUnion Score (OPB)">
+              <ChartCard title="TransUnion Score (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.tuScoreBands}
                   bands2={snap2?.tuScoreBands}
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
+                  onBarClick={exportBandPPR("tu_score")}
                 />
               </ChartCard>
-              <ChartCard title="Raylo Score (OPB)">
+              <ChartCard title="Raylo Score (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.rayloScoreBands}
                   bands2={snap2?.rayloScoreBands}
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
+                  onBarClick={exportBandPPR("raylo_score")}
                 />
               </ChartCard>
             </>}
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <ChartCard title="Arrears Buckets">
+            <ChartCard title="Arrears Buckets" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.arrearsBuckets}
                 bands2={snap2?.arrearsBuckets}
@@ -483,10 +515,11 @@ export default function AnalyticsPage() {
                 colorFn={!snap2 ? arrearsColor : undefined}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
+                onBarClick={exportBandPPR("arrears")}
               />
             </ChartCard>
             {!isPct && (
-              <ChartCard title="Arrears (OPB)">
+              <ChartCard title="Arrears (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.arrearsBuckets}
                   bands2={snap2?.arrearsBuckets}
@@ -494,6 +527,7 @@ export default function AnalyticsPage() {
                   colorFn={!snap2 ? arrearsColor : undefined}
                   valueKey="balance"
                   height={220}
+                  onBarClick={exportBandPPR("arrears")}
                 />
               </ChartCard>
             )}
@@ -504,7 +538,7 @@ export default function AnalyticsPage() {
           ════════════════════════════════════════════════════════ */}
           <SectionHeader title="Pool Eligibility" />
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <ChartCard title="Eligible vs Ineligible">
+            <ChartCard title="Eligible vs Ineligible" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.eligibilitySplit}
                 bands2={snap2?.eligibilitySplit}
@@ -512,28 +546,31 @@ export default function AnalyticsPage() {
                 colorFn={!snap2 ? eligColor : undefined}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
+                onBarClick={exportBandPPR("eligibility")}
               />
             </ChartCard>
-            <ChartCard title="Consumer vs SME">
+            <ChartCard title="Consumer vs SME" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.businessSplit}
                 bands2={snap2?.businessSplit}
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
+                onBarClick={exportBandPPR("business")}
               />
             </ChartCard>
-            <ChartCard title="SME – Structure">
+            <ChartCard title="SME – Structure" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.businessSplit.filter((b) => b.band.startsWith("SME"))}
                 bands2={snap2?.businessSplit.filter((b) => b.band.startsWith("SME"))}
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
+                onBarClick={exportBandPPR("business")}
               />
             </ChartCard>
             {!isPct && <>
-              <ChartCard title="Eligible vs Ineligible (OPB)">
+              <ChartCard title="Eligible vs Ineligible (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.eligibilitySplit}
                   bands2={snap2?.eligibilitySplit}
@@ -541,29 +578,32 @@ export default function AnalyticsPage() {
                   colorFn={!snap2 ? eligColor : undefined}
                   valueKey="balance"
                   height={220}
+                  onBarClick={exportBandPPR("eligibility")}
                 />
               </ChartCard>
-              <ChartCard title="Consumer vs SME (OPB)">
+              <ChartCard title="Consumer vs SME (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.businessSplit}
                   bands2={snap2?.businessSplit}
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
+                  onBarClick={exportBandPPR("business")}
                 />
               </ChartCard>
-              <ChartCard title="SME – Structure (OPB)">
+              <ChartCard title="SME – Structure (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.businessSplit.filter((b) => b.band.startsWith("SME"))}
                   bands2={snap2?.businessSplit.filter((b) => b.band.startsWith("SME"))}
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
+                  onBarClick={exportBandPPR("business")}
                 />
               </ChartCard>
             </>}
           </div>
-          <ChartCard title={isPct ? "Ineligibility Reasons (% of Book OPB)" : "Ineligibility Reasons (Agreement Count)"}>
+          <ChartCard title={isPct ? "Ineligibility Reasons (% of Book OPB)" : "Ineligibility Reasons (Agreement Count)"} onExportPPR={exportFullPPR(snap1.snapDate)}>
             <DistChart
               bands1={snap1.ineligibleReasons}
               bands2={snap2?.ineligibleReasons}
@@ -572,10 +612,11 @@ export default function AnalyticsPage() {
               height={ineligHeight}
               colorFn={!snap2 ? () => C_AMBER : undefined}
               pctTotal1={opbBookTotal1} pctTotal2={opbBookTotal2}
+              onBarClick={exportBandPPR("inelig_reason")}
             />
           </ChartCard>
           {!isPct && (
-            <ChartCard title="Ineligibility Reasons (OPB)">
+            <ChartCard title="Ineligibility Reasons (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.ineligibleReasons}
                 bands2={snap2?.ineligibleReasons}
@@ -584,6 +625,7 @@ export default function AnalyticsPage() {
                 height={ineligHeight}
                 colorFn={!snap2 ? () => C_AMBER : undefined}
                 valueKey="balance"
+                onBarClick={exportBandPPR("inelig_reason")}
               />
             </ChartCard>
           )}
@@ -593,28 +635,30 @@ export default function AnalyticsPage() {
           ════════════════════════════════════════════════════════ */}
           <SectionHeader title="Concentration" />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <ChartCard title="Asset Category">
+            <ChartCard title="Asset Category" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.assetCategories}
                 bands2={snap2?.assetCategories}
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
+                onBarClick={exportBandPPR("asset_category")}
               />
             </ChartCard>
             {!isPct && (
-              <ChartCard title="Asset Category (OPB)">
+              <ChartCard title="Asset Category (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.assetCategories}
                   bands2={snap2?.assetCategories}
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
+                  onBarClick={exportBandPPR("asset_category")}
                 />
               </ChartCard>
             )}
           </div>
-          <ChartCard title="Manufacturer Concentration">
+          <ChartCard title="Manufacturer Concentration" onExportPPR={exportFullPPR(snap1.snapDate)}>
             <DistChart
               bands1={snap1.manufacturers}
               bands2={snap2?.manufacturers}
@@ -622,10 +666,11 @@ export default function AnalyticsPage() {
               layout="vertical"
               height={mfrHeight}
               pctTotal1={opbTotal1} pctTotal2={opbTotal2}
+              onBarClick={exportBandPPR("manufacturer")}
             />
           </ChartCard>
           {!isPct && (
-            <ChartCard title="Manufacturer (OPB)">
+            <ChartCard title="Manufacturer (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.manufacturers}
                 bands2={snap2?.manufacturers}
@@ -633,6 +678,7 @@ export default function AnalyticsPage() {
                 layout="vertical"
                 height={mfrHeight}
                 valueKey="balance"
+                onBarClick={exportBandPPR("manufacturer")}
               />
             </ChartCard>
           )}
@@ -642,41 +688,45 @@ export default function AnalyticsPage() {
           ════════════════════════════════════════════════════════ */}
           <SectionHeader title="Loan Characteristics" />
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <ChartCard title="Original Term Distribution">
+            <ChartCard title="Original Term Distribution" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.termDistribution}
                 bands2={snap2?.termDistribution}
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
+                onBarClick={exportBandPPR("term")}
               />
             </ChartCard>
-            <ChartCard title="Seasoning">
+            <ChartCard title="Seasoning" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.seasoningBuckets}
                 bands2={snap2?.seasoningBuckets}
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2}
                 height={220}
+                onBarClick={exportBandPPR("seasoning")}
               />
             </ChartCard>
             {!isPct && <>
-              <ChartCard title="Original Term (OPB)">
+              <ChartCard title="Original Term (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.termDistribution}
                   bands2={snap2?.termDistribution}
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
+                  onBarClick={exportBandPPR("term")}
                 />
               </ChartCard>
-              <ChartCard title="Seasoning (OPB)">
+              <ChartCard title="Seasoning (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.seasoningBuckets}
                   bands2={snap2?.seasoningBuckets}
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
+                  onBarClick={exportBandPPR("seasoning")}
                 />
               </ChartCard>
             </>}

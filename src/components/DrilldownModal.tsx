@@ -121,6 +121,11 @@ export default function DrilldownModal({
     window.location.href = `/api/drilldown?${params.toString()}`;
   };
 
+  const handleExportPPR = () => {
+    const params = new URLSearchParams({ covenant, date });
+    window.location.href = `/api/covenant-ppr?${params.toString()}`;
+  };
+
   function formatCell(row: DrilldownRow, key: SortField): string {
     const val = row[key];
     if (val === null || val === undefined) return "—";
@@ -176,12 +181,20 @@ export default function DrilldownModal({
                     {formatCurrency(data.totalBalance)}
                   </span>
                 </p>
-                <button
-                  onClick={handleExportCSV}
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-500 transition-colors"
-                >
-                  Export CSV
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleExportCSV}
+                    className="px-4 py-2 text-sm font-medium text-white bg-green-700 rounded-md hover:bg-green-600 transition-colors"
+                  >
+                    Export CSV
+                  </button>
+                  <button
+                    onClick={handleExportPPR}
+                    className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-600 transition-colors"
+                  >
+                    Export PPR
+                  </button>
+                </div>
               </div>
 
               {/* Table */}

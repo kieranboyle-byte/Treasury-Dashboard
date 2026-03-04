@@ -187,3 +187,20 @@ export async function getBacktestData(): Promise<BacktestResult> {
   const { backtest } = await runForecastModel(90);
   return backtest ?? { metrics: null, variance: [] };
 }
+
+export async function getCovenantPPRExport(covenant: string, date: string): Promise<Record<string, unknown>[]> {
+  if (isMockMode()) return [];
+  const { queryCovenantPPRExport } = await import("./bigquery");
+  return queryCovenantPPRExport(covenant, date);
+}
+
+export async function getAnalyticsPPRExport(
+  date: string,
+  population: string,
+  chart?: string,
+  band?: string,
+): Promise<Record<string, unknown>[]> {
+  if (isMockMode()) return [];
+  const { queryAnalyticsPPRExport } = await import("./bigquery");
+  return queryAnalyticsPPRExport(date, population, chart, band);
+}
