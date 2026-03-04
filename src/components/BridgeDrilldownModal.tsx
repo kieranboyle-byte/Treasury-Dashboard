@@ -73,28 +73,28 @@ const FLAG_DEFS: FlagDef[] = [
   },
   {
     key: "exception_receivable_flag", badge: "EXC", label: "Exception Receivable",
-    description: "Counts towards the exception receivables covenant (Covenant H ≤ 5%)",
-    failWhen: 1, group: "status", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "exception",
+    description: "Counts towards Covenant H (≤5%). 1 = exception is valid/granted; 0 = exception not granted.",
+    failWhen: 0, group: "status", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "exception",
   },
   {
     key: "is_settled_flag", badge: "SETL", label: "Settled",
-    description: "Agreement has settled / been paid off — excluded from the pool",
-    failWhen: 1, group: "status", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "settled",
+    description: "0 = settled/paid off — excluded from the pool",
+    failWhen: 0, group: "status", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "settled",
   },
   {
     key: "designated_ineligible_flag", badge: "DESIG", label: "Designated Ineligible",
-    description: "Manually designated as ineligible by the servicer",
-    failWhen: 1, group: "status", badgeStyle: "bg-red-900/40 text-red-400", eligFilter: "designated_inel",
+    description: "0 = manually designated ineligible by the servicer",
+    failWhen: 0, group: "status", badgeStyle: "bg-red-900/40 text-red-400", eligFilter: "designated_inel",
   },
   {
     key: "withdrawn_receivable_flag", badge: "WDN", label: "Withdrawn Receivable",
-    description: "Receivable has been withdrawn from the pool",
-    failWhen: 1, group: "status", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "withdrawn",
+    description: "0 = withdrawn from the pool",
+    failWhen: 0, group: "status", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "withdrawn",
   },
   {
     key: "asset_return_flag", badge: "RET", label: "Asset Return",
-    description: "Asset has been returned — agreement excluded from borrowing base",
-    failWhen: 1, group: "status", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "asset_return",
+    description: "0 = asset has been returned — excluded from borrowing base",
+    failWhen: 0, group: "status", badgeStyle: "bg-amber-900/40 text-amber-400", eligFilter: "asset_return",
   },
   // ── Score checks
   {
@@ -156,18 +156,18 @@ const FLAG_DEFS: FlagDef[] = [
   // ── Exception / problem flags
   {
     key: "non_enrolment_exclusion_flag", badge: "NEE", label: "Non-Enrolment Exclusion",
-    description: "Consumer agreement excluded due to mandatory enrolment rules",
-    failWhen: 1, group: "exception", badgeStyle: "bg-orange-900/40 text-orange-400", eligFilter: "nee",
+    description: "0 = excluded due to mandatory enrolment rules",
+    failWhen: 0, group: "exception", badgeStyle: "bg-orange-900/40 text-orange-400", eligFilter: "nee",
   },
   {
     key: "non_remediated_nosias_flag", badge: "NOS", label: "Non-Remediated NOSIAS",
-    description: "Has a non-remediated Notice of Sums in Arrears (NOSIAS)",
-    failWhen: 1, group: "exception", badgeStyle: "bg-red-900/40 text-red-400", eligFilter: "nosias",
+    description: "0 = has a non-remediated Notice of Sums in Arrears (NOSIAS)",
+    failWhen: 0, group: "exception", badgeStyle: "bg-red-900/40 text-red-400", eligFilter: "nosias",
   },
   {
     key: "deceased_flag", badge: "DEC", label: "Deceased Customer",
-    description: "Customer has been flagged as deceased",
-    failWhen: 1, group: "exception", badgeStyle: "bg-red-900/40 text-red-400", eligFilter: "deceased",
+    description: "0 = customer flagged as deceased — excluded",
+    failWhen: 0, group: "exception", badgeStyle: "bg-red-900/40 text-red-400", eligFilter: "deceased",
   },
 ];
 
@@ -188,7 +188,7 @@ function applyEligFilter(row: BridgeBucketRow, filter: EligFilter): boolean {
     case "not_fundable":      return row.fundable_receivable_flag === 0;
     case "eligible":          return row.eligible_receivable_flag === 1;
     case "not_eligible":      return row.eligible_receivable_flag === 0;
-    case "exception":         return row.exception_receivable_flag === 1;
+    case "exception":         return row.exception_receivable_flag === 0;
     case "tu_fail":           return row.transunion_score_flag === 0;
     case "raylo_fail":        return row.raylo_score_flag === 0;
     case "defaulted":         return row.not_defaulted_flag === 0;
@@ -200,13 +200,13 @@ function applyEligFilter(row: BridgeBucketRow, filter: EligFilter): boolean {
     case "not_rgl_perch":     return row.rgl_own_book_perch_flag === 0;
     case "ineligible_fpc":    return row.eligible_fpc_provider_flag === 0;
     case "ineligible_ltd":    return row.eligible_ltd_company_flag === 0;
-    case "settled":           return row.is_settled_flag === 1;
-    case "nee":               return row.non_enrolment_exclusion_flag === 1;
-    case "nosias":            return row.non_remediated_nosias_flag === 1;
-    case "deceased":          return row.deceased_flag === 1;
-    case "asset_return":      return row.asset_return_flag === 1;
-    case "withdrawn":         return row.withdrawn_receivable_flag === 1;
-    case "designated_inel":   return row.designated_ineligible_flag === 1;
+    case "settled":           return row.is_settled_flag === 0;
+    case "nee":               return row.non_enrolment_exclusion_flag === 0;
+    case "nosias":            return row.non_remediated_nosias_flag === 0;
+    case "deceased":          return row.deceased_flag === 0;
+    case "asset_return":      return row.asset_return_flag === 0;
+    case "withdrawn":         return row.withdrawn_receivable_flag === 0;
+    case "designated_inel":   return row.designated_ineligible_flag === 0;
     default:                  return true;
   }
 }
