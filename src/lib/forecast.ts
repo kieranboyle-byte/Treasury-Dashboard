@@ -1252,7 +1252,6 @@ export function runMonteCarlo(
   // ── Pass 1: Compute raw component predictions with dynamic lags ──
   const detHistories: number[][] = fittedDrivers.map((fd) => [...fd.trailingValues]);
   const detByDriver: number[][] = Array.from({ length: numDrivers }, () => []);
-  const rawComponentNet: number[] = [];
   let pass1BBL = lastBBL;
 
   for (let t = 0; t < horizon; t++) {
@@ -1305,22 +1304,14 @@ export function runMonteCarlo(
     }
 
     const compNet = totalOrig - totalAmort - totalCanc - totalDef;
-    rawComponentNet.push(compNet);
     pass1BBL = Math.max(0, pass1BBL + compNet);
   }
 
-  // ── Pass 2: Calibrated deterministic trajectory ──
-  // Quant-style calibration: the component model captures day-to-day SHAPE
-  // (which weeks are stronger, lag dynamics, month-of-year effects) but its
-  // LEVEL can drift from reality because the decomposition doesn't capture
-  // all BBL movements.
-  //
-  // For each rolling 7-day window we compute:
-  //   observedTarget = sum of (observedNetByDow[dow] × fMonthMult) for those 7 days
-  //   componentTotal = sum of rawComponentNet for those 7 days
-  //   scaleFactor = observedTarget / componentTotal
-  //
-  // Each day's net movement = rawComponentNet[t] × scaleFactor × bookGrowthFactor.
+  // ── Pass 2: Deterministic trajectory from per-DOW component averages ──
+  // dayNet = originations − amortisation − cancellations − defaults,
+  // using the same per-DOW gross flow averages shown in the component
+  // decomposition UI.  This ensures the fan chart P50 reconciles with
+  // the component net for any date range — a single source of truth.
   //
   // Book growth factor: as the portfolio grows, absolute £ movements scale
   // proportionally (more agreements → more originations AND more amortisation).
@@ -1328,7 +1319,6 @@ export function runMonteCarlo(
   // a 10% bigger book produces 10% larger daily movements in £ terms.
   const deterministicBBL: number[] = [];
   const dailyDriverPredictions: DailyDriverPrediction[] = [];
-  const calibratedNet: number[] = [];
   let detBBL = lastBBL;
 
   for (let t = 0; t < horizon; t++) {
@@ -1343,24 +1333,6 @@ export function runMonteCarlo(
     // averages and seasonal adjustment only.
     const bookGrowth = (quilamDataLength >= 90 && lastBBL > 0) ? detBBL / lastBBL : 1.0;
 
-    // Define a centred 7-day window around day t (clamped to horizon bounds)
-    const winStart = Math.max(0, t - 3);
-    const winEnd = Math.min(horizon - 1, t + 3);
-
-    // Sum of observed-net targets for this window
-    // T-1: forecast dates are snapshot-convention, activity day = date - 1
-    let observedTarget = 0;
-    let componentTotal = 0;
-    for (let w = winStart; w <= winEnd; w++) {
-      const [wy, wm, wd] = forecastDates[w].split("-").map(Number);
-      const wActivity = new Date(Date.UTC(wy, wm - 1, wd - 1));
-      const wDow = wActivity.getUTCDay();
-      const wMonth = wActivity.getUTCMonth();
-      const wMonthMult = getSeasonalityMult(wMonth);
-      observedTarget += (observedNetByDow[wDow] ?? 0) * wMonthMult;
-      componentTotal += rawComponentNet[w];
-    }
-
     // T-1: activity day = forecast date - 1
     const [fy, fmo, fdy] = dateStr.split("-").map(Number);
     const fActivity = new Date(Date.UTC(fy, fmo - 1, fdy - 1));
@@ -1368,70 +1340,6 @@ export function runMonteCarlo(
     const fMonth = fActivity.getUTCMonth();
     const fMonthMult = getSeasonalityMult(fMonth);
 
-    // Deterministic trajectory: use observed per-DOW net BBL change from
-    // Quilam actuals, scaled by monthly seasonality and book growth.
-    //
-    // Previous approach used ridge regression calibration (scale factor =
-    // observedTarget / componentTotal), but with limited training data (<90 days)
-    // the autoregressive lags in the component model compound forward, inflating
-    // componentTotal while observedTarget stays fixed, causing the scale factor
-    // to shrink and the trajectory to degrade over time.
-    //
-    // The per-DOW averages from Quilam BBL actuals are more reliable and
-    // produce growth consistent with historical data.  The ridge regression
-    // still drives the stochastic fan chart via MC path noise.
-    let dayNet: number;
-    const observedFallback = (observedNetByDow[fDow] ?? 0) * fMonthMult * bookGrowth;
-    if (quilamDataLength >= 90 && Math.abs(componentTotal) > 1e-3) {
-      // With sufficient Quilam data, use ridge regression calibration
-      const scale = observedTarget / componentTotal;
-      if (!Number.isFinite(scale) || Math.abs(scale) < 1e-4 || Math.abs(scale) > 100) {
-        dayNet = observedFallback;
-      } else {
-        dayNet = rawComponentNet[t] * scale * bookGrowth;
-      }
-    } else {
-      // Limited Quilam data: per-DOW averages are more stable than ridge
-      // regression calibration (which degrades as autoregressive lags compound)
-      dayNet = observedFallback;
-    }
-
-    // Compounding growth: originations grow at monthlyGrowthRate, but
-    // because originations are much larger than the net (orig / net ≈
-    // origToNetRatio), the NET grows faster than originations.  We use an
-    // amplified multiplier: netGrowthMult = 1 + origToNetRatio × (origGrowth − 1).
-    // bookGrowth already provides mild positive feedback (detBBL rises →
-    // dayNet scales up), so we subtract that effect to avoid double-counting.
-    // Applied only on positive-net days (origination-dominated); negative
-    // days (weekends, outflow spikes) are left unchanged.
-    //
-    // When in limited-data mode (using Quilam per-DOW averages), the growth
-    // amplification is disabled: the per-DOW averages already reflect the
-    // current growth rate.  Applying Honeybear's growth rate on top would
-    // over-predict because the per-DOW averages already capture the current
-    // trajectory without assuming compounding.
-    if (quilamDataLength >= 90) {
-      const tOrigGrowth = Math.pow(1 + monthlyGrowthRate, t / 30);
-      const rawNetGrowth = 1 + origToNetRatio * (tOrigGrowth - 1);
-      // bookGrowth already amplifies dayNet; net out its contribution
-      const netGrowthMult = bookGrowth > 0 ? rawNetGrowth / bookGrowth : rawNetGrowth;
-      if (dayNet > 0 && netGrowthMult > 1) {
-        dayNet *= netGrowthMult;
-      }
-    }
-
-    calibratedNet.push(dayNet);
-    detBBL = Math.max(0, detBBL + dayNet);
-    deterministicBBL.push(detBBL);
-
-    // Store per-day driver predictions (in GBP) for the decomposition UI.
-    // Use per-DOW GBP averages from Quilam data instead of scaling
-    // Honeybear model predictions (which can produce negative originations
-    // or positive defaults when the scaling factor flips signs).
-
-    // Component decomposition: deterministic breakdown calibrated to reconcile
-    // with the BBL trajectory.  Stochastic noise belongs in the MC fan chart,
-    // not in the display-layer decomposition.
     const growthMult = Math.pow(1 + monthlyGrowthRate, t / 30);
 
     // Self-correction ratios from previous forecast vs actual comparisons.
@@ -1446,23 +1354,23 @@ export function runMonteCarlo(
     boxMullerNormal(componentRand);
     boxMullerNormal(componentRand);
 
-    // --- Raw (uncalibrated) component GBP from per-DOW averages ---
-    const rawOrigGbp = Math.max(0, (observedOrigByDow[fDow] ?? 0) * fMonthMult * bookGrowth * growthMult * origRatio);
+    // Component GBP from per-DOW averages — single source of truth for both
+    // the deterministic trajectory and the decomposition UI.  This guarantees
+    // the fan chart P50 reconciles with the component net for any date range.
+    const totalOrigGbp = Math.max(0, (observedOrigByDow[fDow] ?? 0) * fMonthMult * bookGrowth * growthMult * origRatio);
     // Amortisation: contractual repayment, scales with book size only (not seasonal).
-    const rawAmortGbp = Math.abs((observedAmortByDow[fDow] ?? 0) * bookGrowth) * amortRatio;
-    const rawCancGbp = Math.abs((observedCancByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * cancRatio;
+    const totalAmortGbp = Math.abs((observedAmortByDow[fDow] ?? 0) * bookGrowth) * amortRatio;
+    const totalCancGbp = Math.abs((observedCancByDow[fDow] ?? 0) * fMonthMult * bookGrowth) * cancRatio;
     // Defaults: delinquency-driven, scales with book size only (not seasonal).
-    const rawDefGbp = Math.abs((observedDefByDow[fDow] ?? 0) * bookGrowth) * defRatio;
+    const totalDefGbp = Math.abs((observedDefByDow[fDow] ?? 0) * bookGrowth) * defRatio;
 
-    // Use raw per-DOW values for now; post-hoc monthly calibration (after MC)
-    // will adjust absolute levels and component mix to reconcile with P50.
-    const totalOrigGbp = rawOrigGbp;
-    const totalAmortGbp = rawAmortGbp;
-    const totalCancGbp = rawCancGbp;
-    const totalDefGbp = rawDefGbp;
+    // Deterministic trajectory: net of the gross component flows above.
+    // Fan chart P50 is driven by this same net → components and P50 reconcile.
+    const dayNet = totalOrigGbp - totalAmortGbp - totalCancGbp - totalDefGbp;
+    detBBL = Math.max(0, detBBL + dayNet);
+    deterministicBBL.push(detBBL);
 
     // --- Counts: deterministic (no Poisson noise) ---
-    // Raw counts from Honeybear per-DOW averages (post-hoc will scale these)
     const origCnt12m = Math.round((countsByDow.origination_12m[fDow] ?? 0) * fMonthMult * growthMult);
     const origCnt24m = Math.round((countsByDow.origination_24m[fDow] ?? 0) * fMonthMult * growthMult);
     const origCnt36m = Math.round((countsByDow.origination_36m[fDow] ?? 0) * fMonthMult * growthMult);
@@ -1783,137 +1691,6 @@ export function runMonteCarlo(
       p90: sorted[Math.floor(numPaths * 0.9)],
     };
   });
-
-  // ── Post-hoc calibration: reconcile component decomposition with P50 ──
-  // The raw per-DOW component averages from limited Quilam data (26 days)
-  // produce incorrect absolute levels and component mix.  Calibrate at the
-  // monthly level using:
-  //   1. Origination target: ~7.5% of BBL per month (annual orig rate ~90%)
-  //   2. Outflow proportions: ~52% amort, ~32% canc, ~16% defaults
-  //   3. Net reconciliation: orig - amort - canc - def = monthly P50 change
-  // DOW patterns within each month are preserved (uniform per-component scale).
-
-  // Origination rate: annual originations as fraction of BBL.
-  // Derived from portfolio turnover: originations ≈ 90% of BBL annually.
-  const ANNUAL_ORIG_RATE = 0.90;
-  // Gross outflow composition (amort + canc + def = 100%).
-  // Reflects book structure: contractual amortisation ~52%, borrower-initiated
-  // cancellations ~32%, 4+ PiA defaults/ineligibles ~16%.
-  const TARGET_AMORT_SHARE = 0.52;
-  const TARGET_CANC_SHARE = 0.32;
-  const TARGET_DEF_SHARE = 0.16;
-
-  // Group prediction indices by calendar month
-  const monthBuckets: Record<string, number[]> = {};
-  for (let t = 0; t < dailyDriverPredictions.length; t++) {
-    const ym = dailyDriverPredictions[t].date.slice(0, 7);
-    if (!monthBuckets[ym]) monthBuckets[ym] = [];
-    monthBuckets[ym].push(t);
-  }
-
-  for (const indices of Object.values(monthBuckets)) {
-    const firstT = indices[0];
-    const lastT = indices[indices.length - 1];
-    const p50Start = firstT === 0 ? lastBBL : percentiles[firstT - 1].p50;
-    const p50End = percentiles[lastT].p50;
-    const monthlyP50Change = p50End - p50Start;
-    const avgBBL = (p50Start + p50End) / 2;
-    const numDays = indices.length;
-
-    // Target monthly originations based on BBL size and annual origination rate
-    const targetMonthlyOrig = avgBBL * ANNUAL_ORIG_RATE * (numDays / 365);
-    // Required gross outflows to reconcile: orig - outflows = P50 change
-    const requiredGrossOut = targetMonthlyOrig - monthlyP50Change;
-
-    if (requiredGrossOut <= 0) continue; // unusual: skip if P50 grows faster than originations
-
-    // Target outflows by component
-    const targetAmort = requiredGrossOut * TARGET_AMORT_SHARE;
-    const targetCanc = requiredGrossOut * TARGET_CANC_SHARE;
-    const targetDef = requiredGrossOut * TARGET_DEF_SHARE;
-
-    // Sum raw monthly component totals to compute per-component scale factors
-    let rawMonthlyOrig = 0, rawMonthlyAmort = 0, rawMonthlyCanc = 0, rawMonthlyDef = 0;
-    let rawMonthlyOrigCount = 0, rawMonthlyCancCount = 0, rawMonthlyDefCount = 0;
-    for (const t of indices) {
-      const pred = dailyDriverPredictions[t];
-      rawMonthlyOrig += pred.originations;
-      rawMonthlyAmort += pred.amortisation;
-      rawMonthlyCanc += pred.cancellations;
-      rawMonthlyDef += pred.defaults;
-      rawMonthlyOrigCount += pred.origination_count;
-      rawMonthlyCancCount += pred.cancellation_count;
-      rawMonthlyDefCount += pred.default_count;
-    }
-
-    // Per-component scale factors (preserves DOW pattern within each component)
-    const origScale = rawMonthlyOrig > 0 ? targetMonthlyOrig / rawMonthlyOrig : 1;
-    const amortScale = rawMonthlyAmort > 0 ? targetAmort / rawMonthlyAmort : 1;
-    const cancScale = rawMonthlyCanc > 0 ? targetCanc / rawMonthlyCanc : 1;
-    const defScale = rawMonthlyDef > 0 ? targetDef / rawMonthlyDef : 1;
-
-    // Apply per-component scales to all days in this month
-    for (const t of indices) {
-      const pred = dailyDriverPredictions[t];
-
-      // Scale origination GBP + per-term breakdowns
-      pred.originations *= origScale;
-      pred.originations_12m *= origScale;
-      pred.originations_24m *= origScale;
-      pred.originations_36m *= origScale;
-      pred.originations_monthly_rolling *= origScale;
-      pred.originations_monitor *= origScale;
-      pred.originations_standard *= origScale;
-      pred.originations_secondary *= origScale;
-
-      // Scale origination counts (preserves AOV)
-      pred.origination_count = Math.round(pred.origination_count * origScale);
-      pred.origination_count_12m = Math.round(pred.origination_count_12m * origScale);
-      pred.origination_count_24m = Math.round(pred.origination_count_24m * origScale);
-      pred.origination_count_36m = Math.round(pred.origination_count_36m * origScale);
-      pred.origination_count_monthly_rolling = Math.round(pred.origination_count_monthly_rolling * origScale);
-      pred.origination_count_monitor = Math.round(pred.origination_count_monitor * origScale);
-      pred.origination_count_standard = Math.round(pred.origination_count_standard * origScale);
-      pred.origination_count_secondary = Math.round(pred.origination_count_secondary * origScale);
-      pred.origination_aov = pred.origination_count > 0 ? pred.originations / pred.origination_count : 0;
-
-      // Scale amortisation GBP
-      pred.amortisation *= amortScale;
-      pred.amortisation_12m *= amortScale;
-      pred.amortisation_24m *= amortScale;
-      pred.amortisation_36m *= amortScale;
-      pred.amortisation_monthly_rolling *= amortScale;
-      pred.amortisation_monitor *= amortScale;
-
-      // Scale cancellation GBP + counts
-      pred.cancellations *= cancScale;
-      pred.cancellations_12m *= cancScale;
-      pred.cancellations_24m *= cancScale;
-      pred.cancellations_36m *= cancScale;
-      pred.cancellations_monthly_rolling *= cancScale;
-      pred.cancellations_monitor *= cancScale;
-      pred.cancellation_count = Math.round(pred.cancellation_count * cancScale);
-      pred.cancellation_count_12m = Math.round(pred.cancellation_count_12m * cancScale);
-      pred.cancellation_count_24m = Math.round(pred.cancellation_count_24m * cancScale);
-      pred.cancellation_count_36m = Math.round(pred.cancellation_count_36m * cancScale);
-      pred.cancellation_count_monthly_rolling = Math.round(pred.cancellation_count_monthly_rolling * cancScale);
-      pred.cancellation_count_monitor = Math.round(pred.cancellation_count_monitor * cancScale);
-
-      // Scale default GBP + counts
-      pred.defaults *= defScale;
-      pred.defaults_12m *= defScale;
-      pred.defaults_24m *= defScale;
-      pred.defaults_36m *= defScale;
-      pred.defaults_monthly_rolling *= defScale;
-      pred.defaults_monitor *= defScale;
-      pred.default_count = Math.round(pred.default_count * defScale);
-      pred.default_count_12m = Math.round(pred.default_count_12m * defScale);
-      pred.default_count_24m = Math.round(pred.default_count_24m * defScale);
-      pred.default_count_36m = Math.round(pred.default_count_36m * defScale);
-      pred.default_count_monthly_rolling = Math.round(pred.default_count_monthly_rolling * defScale);
-      pred.default_count_monitor = Math.round(pred.default_count_monitor * defScale);
-    }
-  }
 
   return { percentiles, deterministicBBL, dailyDriverPredictions, regimeParams, jumpParams, choleskyL, garch };
 }
