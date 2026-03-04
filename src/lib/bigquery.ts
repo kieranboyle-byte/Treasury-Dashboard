@@ -836,11 +836,15 @@ export async function queryBridgePPRExport(
       d2 AS (
         SELECT * FROM ${PPR_TABLE} WHERE _snapshot_date = @date2
       ),
-      bridge_numbers AS (
-        SELECT COALESCE(d2.agreement_number, d1.agreement_number) AS agreement_number
+      bridge_categorised AS (
+        SELECT
+          COALESCE(d2.agreement_number, d1.agreement_number) AS agreement_number,
+          ${BRIDGE_CATEGORY_CASE}
         FROM d2
         FULL OUTER JOIN d1 ON d2.agreement_number = d1.agreement_number
-        WHERE ${bucketFilter}
+      ),
+      bridge_numbers AS (
+        SELECT agreement_number FROM bridge_categorised WHERE ${bucketFilter}
       )
     SELECT p.*
     FROM ${PPR_TABLE} p
