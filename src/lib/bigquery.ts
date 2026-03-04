@@ -608,7 +608,7 @@ import { BridgeBucketRow, BridgeDrilldownResponse } from "@/types";
 /** Maps waterfall sort numbers to the bridge_category values in the combined CTE */
 function getBucketFilter(sort: number): string {
   switch (sort) {
-    case 2:  return "bridge_category IN ('Origination - Eligible', 'Ineligible Origination - SME', 'Ineligible Origination - Other', 'Ineligible Origination - Non-SME Mandatory Enrolment')";
+    case 2:  return "bridge_category IN ('Origination - Eligible', 'Ineligible Origination - SME', 'Ineligible Origination - Other', 'Ineligible Origination - Non-SME Mandatory Enrolment', 'Cooling-off Cancellation')";
     case 3:  return "bridge_category = 'Cooling-off Cancellation'";
     case 4:  return "bridge_category = 'Other Cancellation'";
     case 5:  return "bridge_category = 'Amortisation Backbook'";
@@ -724,7 +724,7 @@ export async function queryBridgeDrilldown(
     FROM combined
     WHERE ${bucketFilter}
     ORDER BY ABS(new_bbl - old_bbl) DESC
-    LIMIT 5000
+    LIMIT 25000
   `;
 
   const rows = await runQuery<Record<string, unknown>>(sql, { date1, date2 });
