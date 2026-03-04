@@ -2190,6 +2190,7 @@ export function generateForecast(
   {
     const monthWSums: Record<number, number> = {};
     const monthWTotals: Record<number, number> = {};
+    const monthRawCounts: Record<number, number> = {};
     let globalWSum = 0, globalWTotal = 0;
     for (let i = 1; i < sorted.length; i++) {
       // Same default adjustment as observedNetByDow
@@ -2202,16 +2203,23 @@ export function generateForecast(
       const month = activityDate.getUTCMonth(); // 0-indexed
       monthWSums[month] = (monthWSums[month] ?? 0) + actualChange * w;
       monthWTotals[month] = (monthWTotals[month] ?? 0) + w;
+      monthRawCounts[month] = (monthRawCounts[month] ?? 0) + 1;
       globalWSum += actualChange * w;
       globalWTotal += w;
     }
     const globalMean = globalWTotal > 0 ? globalWSum / globalWTotal : 1;
+    // Require ≥14 days of observations before fully trusting a month's multiplier.
+    // Months with fewer observations are blended toward 1.0 to avoid letting a
+    // handful of anomalous days (e.g. month-end amortisation spikes) distort
+    // the seasonal shape.
+    const MIN_SEASON_OBS = 14;
     for (let m = 0; m < 12; m++) {
       if ((monthWTotals[m] ?? 0) > 0 && Math.abs(globalMean) > 1e-6) {
         const monthMean = monthWSums[m] / monthWTotals[m];
-        // Clamp multiplier to [0.3, 3.0] to prevent extreme extrapolation
-        // from months with few observations
-        monthlySeasonality[m] = Math.max(0.3, Math.min(3.0, monthMean / globalMean));
+        const rawMult = Math.max(0.3, Math.min(3.0, monthMean / globalMean));
+        const obsCount = monthRawCounts[m] ?? 0;
+        const blendW = Math.min(1.0, obsCount / MIN_SEASON_OBS);
+        monthlySeasonality[m] = 1.0 + (rawMult - 1.0) * blendW;
       } else {
         monthlySeasonality[m] = 1.0;
       }
@@ -2598,20 +2606,26 @@ export function generateForecast(
   // For DOWs without Quilam observations: fall back to Honeybear × drift.
   const adjustedNetByDow: Record<number, number> = {};
   if (sortedQuilam && sortedQuilam.length > 2) {
-    const quilamDowSums: Record<number, number> = {};
-    const quilamDowCounts: Record<number, number> = {};
+    const quilamDowChanges: Record<number, number[]> = {};
     for (let i = 1; i < sortedQuilam.length; i++) {
       const change = sortedQuilam[i].bbl - sortedQuilam[i - 1].bbl;
       const [y_, m_, d_] = sortedQuilam[i].date.split("-").map(Number);
       const actDate = new Date(Date.UTC(y_, m_ - 1, d_ - 1));
       const dow = actDate.getUTCDay();
-      quilamDowSums[dow] = (quilamDowSums[dow] ?? 0) + change;
-      quilamDowCounts[dow] = (quilamDowCounts[dow] ?? 0) + 1;
+      if (!quilamDowChanges[dow]) quilamDowChanges[dow] = [];
+      quilamDowChanges[dow].push(change);
     }
 
     for (let dow = 0; dow < 7; dow++) {
-      if ((quilamDowCounts[dow] ?? 0) >= 2) {
-        adjustedNetByDow[dow] = quilamDowSums[dow] / quilamDowCounts[dow];
+      const changes = quilamDowChanges[dow] ?? [];
+      if (changes.length >= 2) {
+        // Use trimmed mean: drop the min and max when ≥4 observations to exclude
+        // outliers such as month-end amortisation spikes deferred from weekends.
+        const sortedChanges = [...changes].sort((a, b) => a - b);
+        const trimmed = sortedChanges.length >= 4
+          ? sortedChanges.slice(1, sortedChanges.length - 1)
+          : sortedChanges;
+        adjustedNetByDow[dow] = trimmed.reduce((s, v) => s + v, 0) / trimmed.length;
       } else {
         adjustedNetByDow[dow] = (observedNetByDow[dow] ?? 0) * bayesianDriftAdjustment;
       }
