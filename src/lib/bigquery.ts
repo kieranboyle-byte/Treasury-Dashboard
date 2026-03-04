@@ -2702,9 +2702,12 @@ export async function queryAnalyticsPPRExport(
 ): Promise<Record<string, unknown>[]> {
   const queryParams: Record<string, unknown> = { date };
   let W = `_snapshot_date = @date`;
-  if (population !== "ineligible") W += ` AND fundable_receivable_flag = 1`;
-  if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
-  if (population === "ineligible") W += ` AND total_ineligible_balance > 0`;
+  // inelig_reason chart counts from the whole book (no fundable filter), so skip population filters
+  if (chart !== "inelig_reason") {
+    if (population !== "ineligible") W += ` AND fundable_receivable_flag = 1`;
+    if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
+    if (population === "ineligible") W += ` AND total_ineligible_balance > 0`;
+  }
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
   if (book === "assetco")  W += ` AND assetco_receivable = 1`;
   if (book === "retained") W += ` AND retained_receivable = 1`;
