@@ -610,6 +610,8 @@ export default function AnalyticsPage() {
             <option value="Watch">Watch</option>
             <option value="Headphones">Headphones</option>
             <option value="Home & Beauty">Home &amp; Beauty</option>
+            <option value="TV">TV</option>
+            <option value="Monitor">Monitor</option>
           </select>
         </div>
 
