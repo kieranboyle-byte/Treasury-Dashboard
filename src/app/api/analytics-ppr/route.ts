@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
   if (!["all", "eligible", "ineligible"].includes(population)) {
     return NextResponse.json({ error: "Invalid population" }, { status: 400 });
   }
-  if (!["all", "assetco", "retained"].includes(book)) {
+  if (!["all", "ar", "assetco", "retained"].includes(book)) {
     return NextResponse.json({ error: "Invalid book" }, { status: 400 });
   }
   if (chart && !VALID_CHARTS.has(chart)) {

@@ -26,10 +26,10 @@ export async function GET(request: NextRequest) {
   const population = populationRaw as "all" | "eligible" | "ineligible";
 
   const bookRaw = request.nextUrl.searchParams.get("book") ?? "all";
-  if (!["all", "assetco", "retained"].includes(bookRaw)) {
-    return NextResponse.json({ error: "Invalid book (all|assetco|retained)" }, { status: 400 });
+  if (!["all", "ar", "assetco", "retained"].includes(bookRaw)) {
+    return NextResponse.json({ error: "Invalid book (all|ar|assetco|retained)" }, { status: 400 });
   }
-  const book = bookRaw as "all" | "assetco" | "retained";
+  const book = bookRaw as "all" | "ar" | "assetco" | "retained";
 
   // New filter params
   const funder      = request.nextUrl.searchParams.get("funder") || undefined;

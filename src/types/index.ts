@@ -405,6 +405,7 @@ export interface PPRBand {
   count: number;
   balance: number; // outstanding principal balance £
   rv?: number;     // discounted residual value £
+  bb?: number;     // borrowing base limit £
 }
 
 export interface PPRAnalyticsSnapshot {
@@ -417,6 +418,7 @@ export interface PPRAnalyticsSnapshot {
   currentCount: number; // payments_in_arrears = 0
   bookTotalBalance: number; // whole-book OPB denominator for ineligibility % OPB
   bookTotalRv: number;     // whole-book RV denominator for ineligibility % RV
+  bbTotal: number;         // total borrowing base limit £
   // Credit Quality
   tuScoreBands: PPRBand[];
   rayloScoreBands: PPRBand[];
