@@ -54,12 +54,13 @@ export async function GET(request: NextRequest) {
   const safeDeviceType   = deviceType   ? deviceType.slice(0, 32)   : undefined;
   const safeManufacturer = manufacturer ? manufacturer.slice(0, 64) : undefined;
 
-  const cacheKey = `analytics-ppr:${date}:${population}:${book}${chart ? `:${chart}` : ""}${safeBand ? `:${safeBand}` : ""}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}`;
+  const narrow = format === "json";
+  const cacheKey = `analytics-ppr:${date}:${population}:${book}${chart ? `:${chart}` : ""}${safeBand ? `:${safeBand}` : ""}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${narrow ? "narrow" : "full"}`;
 
   try {
     const cached = getCached<Record<string, unknown>[]>(cacheKey);
     const rows = cached ?? await withRetry(() =>
-      getAnalyticsPPRExport(date, population, chart, safeBand, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, format === "json")
+      getAnalyticsPPRExport(date, population, chart, safeBand, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, narrow)
     );
     if (!cached) setCache(cacheKey, rows, 30 * 60 * 1000);
 
