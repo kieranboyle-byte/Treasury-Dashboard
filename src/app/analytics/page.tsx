@@ -5,11 +5,12 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Cell, Legend,
 } from "recharts";
-import { PPRAnalyticsResponse, PPRAnalyticsSnapshot, PPRBand } from "@/types";
+import { PPRAnalyticsResponse, PPRAnalyticsSnapshot, PPRBand, AnalyticsDrilldownRow } from "@/types";
 import { formatCurrencyCompact, formatPercent, formatDisplayDate } from "@/lib/formatters";
 import ErrorBanner from "@/components/ErrorBanner";
 import { Spinner } from "@/components/Spinner";
 import ComingSoon from "@/components/ComingSoon";
+import AnalyticsDrilldownModal from "@/components/AnalyticsDrilldownModal";
 import { useEntity } from "@/contexts/EntityContext";
 
 // ── Palette ───────────────────────────────────────────────────────────────────
@@ -290,6 +291,20 @@ export default function AnalyticsPage() {
   const [viewMode, setViewMode] = useState<"count" | "pct" | "rv">("count");
   const [population, setPopulation] = useState<"all" | "eligible" | "ineligible">("all");
   const [book, setBook] = useState<"all" | "assetco" | "retained">("all");
+  const [funder, setFunder] = useState("all");
+  // bizTypes: set of "consumer"|"sme_unreg"|"sme_reg" — all selected = no filter
+  const [bizTypes, setBizTypes] = useState<Set<string>>(new Set(["consumer", "sme_unreg", "sme_reg"]));
+  const [deviceType, setDeviceType] = useState("all");
+  const [manufacturer, setManufacturer] = useState("all");
+
+  // Drilldown state
+  const [drilldown, setDrilldown] = useState<{
+    chartTitle: string; chart: string; band: string; snapDate: string; dateKey: "date1" | "date2";
+  } | null>(null);
+  const [drilldownRows, setDrilldownRows] = useState<AnalyticsDrilldownRow[]>([]);
+  const [drilldownTotal, setDrilldownTotal] = useState(0);
+  const [drilldownLoading, setDrilldownLoading] = useState(false);
+  const [drilldownError, setDrilldownError] = useState<string | null>(null);
 
   // Load available dates
   useEffect(() => {
@@ -311,13 +326,22 @@ export default function AnalyticsPage() {
     setIsLoading(true);
     setFetchError(null);
     setHasRun(true);
+    setDrilldown(null);
+    setManufacturer("all");
 
-    const url = `/api/analytics?date1=${date1}${date2 ? `&date2=${date2}` : ""}&population=${population}&book=${book}`;
-    fetch(url)
+    const params = new URLSearchParams({ date1, population, book });
+    if (date2) params.set("date2", date2);
+    if (funder !== "all") params.set("funder", funder);
+    // Send bizTypes only when a strict subset is selected (not all 3)
+    if (bizTypes.size > 0 && bizTypes.size < 3) params.set("bizTypes", [...bizTypes].join(","));
+    if (deviceType !== "all") params.set("deviceType", deviceType);
+    // manufacturer reset on each run — don't send it here
+
+    fetch(`/api/analytics?${params.toString()}`)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d: PPRAnalyticsResponse) => { setData(d); setIsLoading(false); })
       .catch((err) => { setFetchError(err.message || "Failed to load"); setIsLoading(false); });
-  }, [date1, date2, population, book]);
+  }, [date1, date2, population, book, funder, bizTypes, deviceType]);
 
   const snap1 = data?.date1;
   const snap2 = data?.date2;
@@ -334,14 +358,53 @@ export default function AnalyticsPage() {
   const opbBookTotal1 = isPct ? snap1?.bookTotalBalance : isRv ? snap1?.bookTotalRv : undefined;
   const opbBookTotal2 = isPct ? snap2?.bookTotalBalance : isRv ? snap2?.bookTotalRv : undefined;
 
-  // Export helpers — these are used in JSX below
+  // Dynamic manufacturer list populated from results
+  const manufacturerOptions = useMemo(() => snap1?.manufacturers.map((m) => m.band).filter(Boolean).sort() ?? [], [snap1]);
+
+  // Build URLSearchParams including all active filters
+  const buildExportParams = useCallback((snapDate: string, chart?: string, band?: string): URLSearchParams => {
+    const p: Record<string, string> = { date: snapDate, population, book };
+    if (chart) p.chart = chart;
+    if (band)  p.band  = band;
+    if (funder !== "all")     p.funder = funder;
+    if (bizTypes.size > 0 && bizTypes.size < 3) p.bizTypes = [...bizTypes].join(",");
+    if (deviceType !== "all") p.deviceType = deviceType;
+    if (manufacturer !== "all") p.manufacturer = manufacturer;
+    return new URLSearchParams(p);
+  }, [population, book, funder, bizTypes, deviceType, manufacturer]);
+
+  // Full PPR export for ChartCard buttons (no band filter)
   const exportFullPPR = (snapDate: string) => () => {
-    window.location.href = `/api/analytics-ppr?${new URLSearchParams({ date: snapDate, population, book }).toString()}`;
+    window.location.href = `/api/analytics-ppr?${buildExportParams(snapDate).toString()}`;
   };
-  const exportBandPPR = (chartType: string) => (band: string, dateKey: "date1" | "date2") => {
-    const d = dateKey === "date2" && snap2 ? snap2.snapDate : (snap1?.snapDate ?? date1);
-    window.location.href = `/api/analytics-ppr?${new URLSearchParams({ date: d, population, book, chart: chartType, band }).toString()}`;
+
+  const CHART_TITLES: Record<string, string> = {
+    tu_score: "TransUnion Score", raylo_score: "Raylo Score",
+    arrears: "Arrears Buckets", eligibility: "Eligible vs Ineligible",
+    business: "Consumer vs SME", inelig_reason: "Ineligibility Reasons",
+    asset_category: "Asset Category", manufacturer: "Manufacturer",
+    term: "Original Term", seasoning: "Seasoning",
   };
+
+  // Bar click → open drilldown modal instead of direct CSV download
+  const openDrilldown = useCallback((chartType: string) => (band: string, dateKey: "date1" | "date2") => {
+    const snapDate = dateKey === "date2" && snap2 ? snap2.snapDate : (snap1?.snapDate ?? date1);
+    setDrilldown({ chartTitle: CHART_TITLES[chartType] ?? chartType, chart: chartType, band, snapDate, dateKey });
+    setDrilldownLoading(true);
+    setDrilldownError(null);
+    setDrilldownRows([]);
+    const params = buildExportParams(snapDate, chartType, band);
+    params.set("format", "json");
+    fetch(`/api/analytics-ppr?${params.toString()}`)
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then((d: { rows: AnalyticsDrilldownRow[]; totalCount: number }) => {
+        setDrilldownRows(d.rows);
+        setDrilldownTotal(d.totalCount);
+        setDrilldownLoading(false);
+      })
+      .catch((err: Error) => { setDrilldownError(err.message || "Failed to load"); setDrilldownLoading(false); });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snap1, snap2, date1, buildExportParams]);
 
   const ineligHeight = useMemo(() => {
     const count = snap1?.ineligibleReasons.length ?? 6;
@@ -421,6 +484,96 @@ export default function AnalyticsPage() {
           </select>
         </div>
 
+        {/* Funder filter */}
+        <div>
+          <label className="block text-xs font-medium text-slate-300 mb-1">Funder</label>
+          <select
+            value={funder}
+            onChange={(e) => setFunder(e.target.value)}
+            className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500"
+          >
+            <option value="all">All</option>
+            <option value="Quilam">Quilam</option>
+            <option value="Honeybear">Honeybear</option>
+            <option value="Own Book">Own Book</option>
+            <option value="Perch">Perch</option>
+          </select>
+        </div>
+
+        {/* Business Type multi-select pills */}
+        <div>
+          <label className="block text-xs font-medium text-slate-300 mb-1">Business Type</label>
+          <div className="flex gap-1">
+            {([
+              { key: "consumer",  label: "Consumer" },
+              { key: "sme_unreg", label: "SME – Unreg." },
+              { key: "sme_reg",   label: "SME – Reg." },
+            ] as const).map(({ key, label }) => {
+              const active = bizTypes.has(key);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setBizTypes((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(key)) {
+                        if (next.size > 1) next.delete(key); // prevent empty selection
+                      } else {
+                        next.add(key);
+                      }
+                      return next;
+                    });
+                  }}
+                  className={`px-2 py-1.5 rounded text-xs font-medium border transition-colors ${
+                    active
+                      ? "bg-blue-600 border-blue-500 text-white"
+                      : "bg-slate-800 border-slate-600 text-slate-400 hover:border-slate-400"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Device Type filter */}
+        <div>
+          <label className="block text-xs font-medium text-slate-300 mb-1">Device Type</label>
+          <select
+            value={deviceType}
+            onChange={(e) => setDeviceType(e.target.value)}
+            className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500"
+          >
+            <option value="all">All</option>
+            <option value="Phone">Phone</option>
+            <option value="Tablet">Tablet</option>
+            <option value="Laptop">Laptop</option>
+            <option value="Console">Console</option>
+            <option value="Watch">Watch</option>
+            <option value="Headphones">Headphones</option>
+            <option value="Home & Beauty">Home &amp; Beauty</option>
+          </select>
+        </div>
+
+        {/* Manufacturer filter — populated after first run */}
+        {manufacturerOptions.length > 0 && (
+          <div>
+            <label className="block text-xs font-medium text-slate-300 mb-1">Manufacturer</label>
+            <select
+              value={manufacturer}
+              onChange={(e) => setManufacturer(e.target.value)}
+              className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500"
+            >
+              <option value="all">All</option>
+              {manufacturerOptions.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <button
           onClick={handleRun}
           disabled={isLoading || !date1}
@@ -495,7 +648,7 @@ export default function AnalyticsPage() {
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
-                onBarClick={exportBandPPR("tu_score")}
+                onBarClick={openDrilldown("tu_score")}
               />
             </ChartCard>
             <ChartCard title="Raylo Score Distribution" onExportPPR={exportFullPPR(snap1.snapDate)}>
@@ -505,7 +658,7 @@ export default function AnalyticsPage() {
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
-                onBarClick={exportBandPPR("raylo_score")}
+                onBarClick={openDrilldown("raylo_score")}
               />
             </ChartCard>
             {viewMode === "count" && <>
@@ -516,7 +669,7 @@ export default function AnalyticsPage() {
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
-                  onBarClick={exportBandPPR("tu_score")}
+                  onBarClick={openDrilldown("tu_score")}
                 />
               </ChartCard>
               <ChartCard title="Raylo Score (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
@@ -526,7 +679,7 @@ export default function AnalyticsPage() {
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
-                  onBarClick={exportBandPPR("raylo_score")}
+                  onBarClick={openDrilldown("raylo_score")}
                 />
               </ChartCard>
             </>}
@@ -540,7 +693,7 @@ export default function AnalyticsPage() {
                 colorFn={!snap2 ? arrearsColor : undefined}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
-                onBarClick={exportBandPPR("arrears")}
+                onBarClick={openDrilldown("arrears")}
               />
             </ChartCard>
             {viewMode === "count" && (
@@ -552,7 +705,7 @@ export default function AnalyticsPage() {
                   colorFn={!snap2 ? arrearsColor : undefined}
                   valueKey="balance"
                   height={220}
-                  onBarClick={exportBandPPR("arrears")}
+                  onBarClick={openDrilldown("arrears")}
                 />
               </ChartCard>
             )}
@@ -571,7 +724,7 @@ export default function AnalyticsPage() {
                 colorFn={!snap2 ? eligColor : undefined}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
-                onBarClick={exportBandPPR("eligibility")}
+                onBarClick={openDrilldown("eligibility")}
               />
             </ChartCard>
             <ChartCard title="Consumer vs SME" onExportPPR={exportFullPPR(snap1.snapDate)}>
@@ -581,7 +734,7 @@ export default function AnalyticsPage() {
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
-                onBarClick={exportBandPPR("business")}
+                onBarClick={openDrilldown("business")}
               />
             </ChartCard>
             <ChartCard title="SME – Structure" onExportPPR={exportFullPPR(snap1.snapDate)}>
@@ -591,7 +744,7 @@ export default function AnalyticsPage() {
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
-                onBarClick={exportBandPPR("business")}
+                onBarClick={openDrilldown("business")}
               />
             </ChartCard>
             {viewMode === "count" && <>
@@ -603,7 +756,7 @@ export default function AnalyticsPage() {
                   colorFn={!snap2 ? eligColor : undefined}
                   valueKey="balance"
                   height={220}
-                  onBarClick={exportBandPPR("eligibility")}
+                  onBarClick={openDrilldown("eligibility")}
                 />
               </ChartCard>
               <ChartCard title="Consumer vs SME (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
@@ -613,7 +766,7 @@ export default function AnalyticsPage() {
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
-                  onBarClick={exportBandPPR("business")}
+                  onBarClick={openDrilldown("business")}
                 />
               </ChartCard>
               <ChartCard title="SME – Structure (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
@@ -623,7 +776,7 @@ export default function AnalyticsPage() {
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
-                  onBarClick={exportBandPPR("business")}
+                  onBarClick={openDrilldown("business")}
                 />
               </ChartCard>
             </>}
@@ -637,7 +790,7 @@ export default function AnalyticsPage() {
               height={ineligHeight}
               colorFn={!snap2 ? () => C_AMBER : undefined}
               pctTotal1={opbBookTotal1} pctTotal2={opbBookTotal2} pctValueKey={pctValueKey}
-              onBarClick={exportBandPPR("inelig_reason")}
+              onBarClick={openDrilldown("inelig_reason")}
             />
           </ChartCard>
           {viewMode === "count" && (
@@ -650,7 +803,7 @@ export default function AnalyticsPage() {
                 height={ineligHeight}
                 colorFn={!snap2 ? () => C_AMBER : undefined}
                 valueKey="balance"
-                onBarClick={exportBandPPR("inelig_reason")}
+                onBarClick={openDrilldown("inelig_reason")}
               />
             </ChartCard>
           )}
@@ -667,7 +820,7 @@ export default function AnalyticsPage() {
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
-                onBarClick={exportBandPPR("asset_category")}
+                onBarClick={openDrilldown("asset_category")}
               />
             </ChartCard>
             {viewMode === "count" && (
@@ -678,7 +831,7 @@ export default function AnalyticsPage() {
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
-                  onBarClick={exportBandPPR("asset_category")}
+                  onBarClick={openDrilldown("asset_category")}
                 />
               </ChartCard>
             )}
@@ -691,7 +844,7 @@ export default function AnalyticsPage() {
               layout="vertical"
               height={mfrHeight}
               pctTotal1={opbTotal1} pctTotal2={opbTotal2}
-              onBarClick={exportBandPPR("manufacturer")}
+              onBarClick={openDrilldown("manufacturer")}
             />
           </ChartCard>
           {viewMode === "count" && (
@@ -703,7 +856,7 @@ export default function AnalyticsPage() {
                 layout="vertical"
                 height={mfrHeight}
                 valueKey="balance"
-                onBarClick={exportBandPPR("manufacturer")}
+                onBarClick={openDrilldown("manufacturer")}
               />
             </ChartCard>
           )}
@@ -720,7 +873,7 @@ export default function AnalyticsPage() {
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
-                onBarClick={exportBandPPR("term")}
+                onBarClick={openDrilldown("term")}
               />
             </ChartCard>
             <ChartCard title="Seasoning" onExportPPR={exportFullPPR(snap1.snapDate)}>
@@ -730,7 +883,7 @@ export default function AnalyticsPage() {
                 label1={label1} label2={label2}
                 pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
-                onBarClick={exportBandPPR("seasoning")}
+                onBarClick={openDrilldown("seasoning")}
               />
             </ChartCard>
             {viewMode === "count" && <>
@@ -741,7 +894,7 @@ export default function AnalyticsPage() {
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
-                  onBarClick={exportBandPPR("term")}
+                  onBarClick={openDrilldown("term")}
                 />
               </ChartCard>
               <ChartCard title="Seasoning (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
@@ -751,12 +904,28 @@ export default function AnalyticsPage() {
                   label1={label1} label2={label2}
                   valueKey="balance"
                   height={220}
-                  onBarClick={exportBandPPR("seasoning")}
+                  onBarClick={openDrilldown("seasoning")}
                 />
               </ChartCard>
             </>}
           </div>
         </>
+      )}
+
+      {/* ── Analytics Drilldown Modal ── */}
+      {drilldown && (
+        <AnalyticsDrilldownModal
+          chartTitle={drilldown.chartTitle}
+          band={drilldown.band}
+          snapDate={drilldown.snapDate}
+          rows={drilldownRows}
+          totalCount={drilldownTotal}
+          isLoading={drilldownLoading}
+          fetchError={drilldownError}
+          exportParams={buildExportParams(drilldown.snapDate, drilldown.chart, drilldown.band)}
+          onClose={() => setDrilldown(null)}
+          onRetry={() => openDrilldown(drilldown.chart)(drilldown.band, drilldown.dateKey)}
+        />
       )}
     </div>
   );

@@ -200,8 +200,12 @@ export async function getAnalyticsPPRExport(
   chart?: string,
   band?: string,
   book?: string,
+  funder?: string,
+  bizTypes?: string[],
+  deviceType?: string,
+  manufacturer?: string,
 ): Promise<Record<string, unknown>[]> {
   if (isMockMode()) return [];
   const { queryAnalyticsPPRExport } = await import("./bigquery");
-  return queryAnalyticsPPRExport(date, population, chart, band, book);
+  return queryAnalyticsPPRExport(date, population, chart, band, book, funder, bizTypes, deviceType, manufacturer);
 }

@@ -437,3 +437,18 @@ export interface PPRAnalyticsResponse {
   date1: PPRAnalyticsSnapshot;
   date2?: PPRAnalyticsSnapshot;
 }
+
+// ─── Analytics Drilldown ─────────────────────────────────────────────────────
+
+export interface AnalyticsDrilldownRow {
+  agreement_number: string;
+  display_name: string;
+  merchant_name: string;
+  asset_category: string;
+  for_business: boolean;
+  outstanding_principal_balance: number;
+  current_residual_value_net: number;
+  advance_rate: number;
+  transunion_score: number | null;
+  current_funder_name: string;
+}

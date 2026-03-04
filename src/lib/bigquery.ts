@@ -2105,13 +2105,30 @@ export async function queryPPRAnalytics(
   snapDate: string,
   population: "all" | "eligible" | "ineligible" = "all",
   book: "all" | "assetco" | "retained" = "all",
+  funder?: string,
+  bizTypes?: string[],
+  deviceType?: string,
+  manufacturer?: string,
 ): Promise<import("@/types").PPRAnalyticsSnapshot> {
-  let W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1`;
+  // Ineligible population matches the dashboard definition: total_ineligible_balance > 0,
+  // with no fundable_receivable_flag requirement (consistent with queryCovSummary).
+  let W = `_snapshot_date = @snapDate`;
+  if (population !== "ineligible") W += ` AND fundable_receivable_flag = 1`;
   if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
-  if (population === "ineligible") W += ` AND eligible_receivable_flag = 0`;
+  if (population === "ineligible") W += ` AND total_ineligible_balance > 0`;
   if (book === "assetco")          W += ` AND assetco_receivable = 1`;
   if (book === "retained")         W += ` AND retained_receivable = 1`;
-  const p = { snapDate };
+  const p: Record<string, unknown> = { snapDate };
+  if (funder) { p.funder = funder; W += ` AND current_funder_name = @funder`; }
+  if (bizTypes && bizTypes.length > 0 && bizTypes.length < 3) {
+    const parts: string[] = [];
+    if (bizTypes.includes("consumer"))  parts.push(`for_business IS NOT TRUE`);
+    if (bizTypes.includes("sme_unreg")) parts.push(`(for_business = TRUE AND structure_type IN ('limited_company','limited_liability_partnership'))`);
+    if (bizTypes.includes("sme_reg"))   parts.push(`(for_business = TRUE AND structure_type NOT IN ('limited_company','limited_liability_partnership'))`);
+    if (parts.length) W += ` AND (${parts.join(" OR ")})`;
+  }
+  if (deviceType)   { p.deviceType = deviceType;     W += ` AND asset_category = @deviceType`; }
+  if (manufacturer) { p.manufacturer = manufacturer; W += ` AND merchant_name = @manufacturer`; }
 
   const [tuRows, rayloRows, arrearsRows, eligRows, ineligRows, concRows, loanRows, bookRows] =
     await Promise.all([
@@ -2540,13 +2557,28 @@ export async function queryAnalyticsPPRExport(
   chart?: string,
   band?: string,
   book?: string,
+  funder?: string,
+  bizTypes?: string[],
+  deviceType?: string,
+  manufacturer?: string,
 ): Promise<Record<string, unknown>[]> {
   const queryParams: Record<string, unknown> = { date };
-  let W = `_snapshot_date = @date AND fundable_receivable_flag = 1`;
+  let W = `_snapshot_date = @date`;
+  if (population !== "ineligible") W += ` AND fundable_receivable_flag = 1`;
   if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
-  if (population === "ineligible") W += ` AND eligible_receivable_flag = 0`;
+  if (population === "ineligible") W += ` AND total_ineligible_balance > 0`;
   if (book === "assetco")          W += ` AND assetco_receivable = 1`;
   if (book === "retained")         W += ` AND retained_receivable = 1`;
+  if (funder) { queryParams.funder = funder; W += ` AND current_funder_name = @funder`; }
+  if (bizTypes && bizTypes.length > 0 && bizTypes.length < 3) {
+    const parts: string[] = [];
+    if (bizTypes.includes("consumer"))  parts.push(`for_business IS NOT TRUE`);
+    if (bizTypes.includes("sme_unreg")) parts.push(`(for_business = TRUE AND structure_type IN ('limited_company','limited_liability_partnership'))`);
+    if (bizTypes.includes("sme_reg"))   parts.push(`(for_business = TRUE AND structure_type NOT IN ('limited_company','limited_liability_partnership'))`);
+    if (parts.length) W += ` AND (${parts.join(" OR ")})`;
+  }
+  if (deviceType)        { queryParams.deviceType = deviceType;         W += ` AND asset_category = @deviceType`; }
+  if (manufacturer)      { queryParams.manufacturer = manufacturer;     W += ` AND merchant_name = @manufacturer`; }
 
   if (chart && band) {
     const staticMap = ANALYTICS_BAND_FILTERS[chart];
