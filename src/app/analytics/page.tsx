@@ -1006,10 +1006,10 @@ export default function AnalyticsPage() {
                     }}
                   />
                   <Legend formatter={(v) => v === "eligible" ? "Eligible" : "Ineligible"} wrapperStyle={{ fontSize: 12, color: "#94a3b8", paddingTop: 8 }} />
-                  {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-                  <Bar dataKey="eligible" stackId="a" fill="#3b82f6" cursor="pointer" onClick={(d: any) => openOrigDrilldown(d.date, "eligible")} />
-                  {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-                  <Bar dataKey="ineligible" stackId="a" fill="#f59e0b" cursor="pointer" onClick={(d: any) => openOrigDrilldown(d.date, "ineligible")} radius={[3, 3, 0, 0]} />
+                  <Bar dataKey="eligible" stackId="a" fill="#3b82f6" cursor="pointer"
+                    onClick={(_: unknown, index: number) => { const row = originationsData[index]; if (row) openOrigDrilldown(row.date, "eligible"); }} />
+                  <Bar dataKey="ineligible" stackId="a" fill="#f59e0b" cursor="pointer" radius={[3, 3, 0, 0]}
+                    onClick={(_: unknown, index: number) => { const row = originationsData[index]; if (row) openOrigDrilldown(row.date, "ineligible"); }} />
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -1090,8 +1090,19 @@ export default function AnalyticsPage() {
                 </table>
               )}
             </div>
-            <div className="px-5 py-3 border-t border-slate-700 text-xs text-slate-400">
-              {origDrilldownRows.length} agreements{origDrilldownRows.length === 500 ? " (limit 500)" : ""}
+            <div className="px-5 py-3 border-t border-slate-700 text-xs text-slate-400 flex items-center justify-between">
+              <span>{origDrilldownRows.length} agreements{origDrilldownRows.length === 500 ? " (limit 500)" : ""}</span>
+              {origDrilldown && (() => {
+                const p = new URLSearchParams({ date: date1, agreementDate: origDrilldown.date, eligibility: origDrilldown.eligibility, book, format: "csv" });
+                if (funder !== "all") p.set("funder", funder);
+                if (bizTypes.size > 0 && bizTypes.size < 3) p.set("bizTypes", [...bizTypes].join(","));
+                if (deviceType !== "all") p.set("deviceType", deviceType);
+                return (
+                  <a href={`/api/analytics-originations?${p.toString()}`} download className="text-xs px-2 py-1 font-medium text-white bg-blue-700 rounded hover:bg-blue-600 transition-colors">
+                    Export CSV
+                  </a>
+                );
+              })()}
             </div>
           </div>
         </div>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { queryOriginationsChart, queryOriginationsDrilldown } from "@/lib/bigquery";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
 import { withRetry, formatApiError } from "@/lib/retry";
+import { convertToCSV } from "@/lib/csv";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ALL_BIZ_TYPES = new Set(["consumer", "sme_unreg", "sme_reg"]);
@@ -10,6 +11,7 @@ export async function GET(request: NextRequest) {
   const date       = request.nextUrl.searchParams.get("date") ?? "";
   const rangeStart = request.nextUrl.searchParams.get("rangeStart") ?? "";
   const rangeEnd   = request.nextUrl.searchParams.get("rangeEnd") ?? "";
+  const format     = request.nextUrl.searchParams.get("format") ?? "json";
   const agreementDate = request.nextUrl.searchParams.get("agreementDate") ?? "";
   const eligibility   = request.nextUrl.searchParams.get("eligibility") ?? "all";
   const bookRaw    = request.nextUrl.searchParams.get("book") ?? "all";
@@ -49,6 +51,11 @@ export async function GET(request: NextRequest) {
         queryOriginationsDrilldown(date, agreementDate, eligibility as "eligible" | "ineligible" | "all", book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer)
       );
       if (!cached) setCache(cacheKey, rows, 30 * 60 * 1000);
+      if (format === "csv") {
+        const csv = convertToCSV(rows as unknown as Record<string, unknown>[]);
+        const fname = `originations-${agreementDate}-${eligibility}.csv`;
+        return new NextResponse(csv, { headers: { ...CACHE_HEADERS, "Content-Type": "text/csv", "Content-Disposition": `attachment; filename="${fname}"` } });
+      }
       return NextResponse.json({ rows, totalCount: rows.length }, { headers: CACHE_HEADERS });
     } catch (err) {
       console.error(formatApiError("Failed to fetch originations drilldown", { date, agreementDate }, err));
