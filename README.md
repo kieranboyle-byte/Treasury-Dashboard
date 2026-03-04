@@ -23,6 +23,7 @@ A Next.js financial monitoring and forecasting application for Raylo's Quilam se
 src/
 ├── app/                    # Next.js App Router pages & API routes
 │   ├── page.tsx            # Covenant dashboard (home)
+│   ├── analytics/          # Pool analytics (credit quality, eligibility, concentration)
 │   ├── bridge/             # BBL waterfall bridge
 │   ├── forecast/           # Fan chart & forecast
 │   ├── forecast/methodology/ # Model documentation page
@@ -58,6 +59,7 @@ src/
 | Route | Purpose |
 |-------|---------|
 | `/` | Covenant Dashboard — 18 KPI cards, status badges (BREACH/TIGHT/OK), drilldown modals |
+| `/analytics` | Pool Analytics — point-in-time breakdown of the Quilam PPR pool: credit quality (TU/Raylo scores, arrears), eligibility split, concentration (manufacturer, asset category), loan characteristics (term, seasoning). Filterable by population (All / Eligible / Ineligible). Count and OPB views. |
 | `/bridge` | Bridge Waterfall — 16 BBL movement lines (originations, amortisation, cancellations, defaults, cures), date range picker |
 | `/forecast` | Fan Chart — actual BBL + P10/P25/P50/P75/P90 forecast, reforecast button, component decomposition, variance/backtest table |
 | `/forecast/methodology` | Forecast model documentation |
@@ -72,6 +74,7 @@ src/
 | Route | TTL | Purpose |
 |-------|-----|---------|
 | `GET /api/covenants?days=90` | 1h | 18 covenant metrics + KPIs |
+| `GET /api/analytics?date1=&population=` | 24h | Pool analytics snapshot (credit quality, eligibility, concentration, loan characteristics); `population=all\|eligible\|ineligible` |
 | `GET /api/bridge?date1=&date2=` | 1h | BBL waterfall (max 90-day span) |
 | `GET /api/bridge-drilldown?sort=&date1=&date2=` | 1h | Agreements in bridge bucket |
 | `GET /api/drilldown?covenant=&date=` | 1h | Agreements subject to covenant rule |
@@ -125,7 +128,8 @@ This must match the Excel model exactly. See `BRIDGE_CATEGORY_CASE` in `src/lib/
 - Correlated drivers via Cholesky decomposition
 
 **Deterministic elements:**
-- Per-DOW net BBL predictions (ridge regression or simple means by phase)
+- Per-DOW component predictions: originations, amortisation, cancellations, defaults
+- `dayNet = originations − amortisation − cancellations − defaults` (single source of truth — reconciles exactly with the component decomposition UI)
 - Monthly seasonality (Honeybear-derived)
 - Self-correction EWMA bias adjustments
 
@@ -337,6 +341,10 @@ These are non-obvious facts that are critical to get right:
 9. **`useFetch` timeout is 90s** (`src/hooks/useFetch.ts`). The forecast model takes ~30s on a cold BigQuery run. Do not reduce this timeout.
 
 10. **CLAUDE.md** in the repo root contains additional implementation notes on the bridge waterfall SQL and forecast model internals.
+
+11. **Forecast P50 / component decomposition reconciliation:** `deterministicBBL` (which drives the fan chart P50) is computed from `totalOrigGbp − totalAmortGbp − totalCancGbp − totalDefGbp` using the same per-DOW gross flow averages shown in the component decomposition UI. There is no post-hoc calibration step. For any date range `[today, T]`, the sum of component nets equals `deterministicBBL[T] − lastBBL` exactly.
+
+12. **Analytics page population filter:** The `/api/analytics` route accepts `population=all|eligible|ineligible` which appends `AND eligible_receivable_flag = 1/0` to every BigQuery query. Cache keys include the population parameter — do not merge population variants into a single cache entry.
 
 ---
 
