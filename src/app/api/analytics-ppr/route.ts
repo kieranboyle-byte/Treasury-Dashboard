@@ -14,6 +14,7 @@ const VALID_CHARTS = new Set([
 export async function GET(request: NextRequest) {
   const date = request.nextUrl.searchParams.get("date") ?? "";
   const population = request.nextUrl.searchParams.get("population") ?? "all";
+  const book = request.nextUrl.searchParams.get("book") ?? "all";
   const chart = request.nextUrl.searchParams.get("chart") ?? undefined;
   const band = request.nextUrl.searchParams.get("band") ?? undefined;
 
@@ -26,20 +27,23 @@ export async function GET(request: NextRequest) {
   if (!["all", "eligible", "ineligible"].includes(population)) {
     return NextResponse.json({ error: "Invalid population" }, { status: 400 });
   }
+  if (!["all", "assetco", "retained"].includes(book)) {
+    return NextResponse.json({ error: "Invalid book" }, { status: 400 });
+  }
   if (chart && !VALID_CHARTS.has(chart)) {
     return NextResponse.json({ error: "Invalid chart type" }, { status: 400 });
   }
 
   const safeBand = band ? band.slice(0, 64) : undefined;
-  const cacheKey = `analytics-ppr:${date}:${population}${chart ? `:${chart}` : ""}${safeBand ? `:${safeBand}` : ""}`;
+  const cacheKey = `analytics-ppr:${date}:${population}:${book}${chart ? `:${chart}` : ""}${safeBand ? `:${safeBand}` : ""}`;
 
   try {
     const cached = getCached<Record<string, unknown>[]>(cacheKey);
-    const rows = cached ?? await withRetry(() => getAnalyticsPPRExport(date, population, chart, safeBand));
+    const rows = cached ?? await withRetry(() => getAnalyticsPPRExport(date, population, chart, safeBand, book));
     if (!cached) setCache(cacheKey, rows, 30 * 60 * 1000);
 
     const csv = convertToCSV(rows);
-    const nameParts = ["analytics-ppr", date, population];
+    const nameParts = ["analytics-ppr", date, population, book];
     if (chart && safeBand) nameParts.push(chart, safeBand.replace(/[^a-zA-Z0-9_-]/g, "_"));
     return new NextResponse(csv, {
       headers: {

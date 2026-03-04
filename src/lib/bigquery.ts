@@ -170,7 +170,7 @@ function getDrilldownFilter(covenant: string): string {
     case "C": return "fundable_receivable_flag = 1 AND merchant_name = (SELECT merchant_name FROM top_vendor)";
     case "E": return "fundable_receivable_flag = 1"; // All fundable — LTV is a ratio computed externally
     case "F": return "fundable_receivable_flag = 1 AND asset_category != 'Phone'";
-    case "G": return "fundable_receivable_flag = 1"; // All fundable — shows discounted_residual_value
+    case "G": return "fundable_receivable_flag = 1"; // All fundable — shows current_residual_value_net
     case "H": return "fundable_receivable_flag = 1 AND exception_receivable_flag = 1";
     case "I": return "fundable_receivable_flag = 1 AND fpc_provider != 'MTR'";
     case "J": return "fundable_receivable_flag = 1 AND qualifying_equipment_type_flag = 1";
@@ -395,7 +395,7 @@ const KPI_LISTING_COLUMNS = `
   ROUND(borrowing_base_limit_retained_receivables, 2) AS bbl_retained,
   ROUND(borrowing_base_limit_assetco_receivables, 2) AS bbl_assetco,
   ROUND(borrowing_base_limit_retained_receivables + borrowing_base_limit_assetco_receivables, 2) AS bbl_total,
-  ROUND(discounted_residual_value, 2) AS discounted_rv,
+  ROUND(current_residual_value_net, 2) AS discounted_rv,
   advance_rate
 `;
 
@@ -480,7 +480,7 @@ const TIMELINE_COLUMNS = `
   ROUND(borrowing_base_limit_retained_receivables, 2) AS bbl_retained,
   ROUND(borrowing_base_limit_assetco_receivables, 2) AS bbl_assetco,
   ROUND(borrowing_base_limit_retained_receivables + borrowing_base_limit_assetco_receivables, 2) AS bbl_total,
-  ROUND(discounted_residual_value, 2) AS discounted_rv,
+  ROUND(current_residual_value_net, 2) AS discounted_rv,
   retained_receivable,
   assetco_receivable,
   is_settled_flag,
@@ -649,7 +649,7 @@ export async function queryBridgeDrilldown(
           COALESCE(d2.fundable_receivables_balance, d1.fundable_receivables_balance, 0) AS fundable_receivables_balance,
           ROUND(COALESCE(d2.borrowing_base_limit_retained_receivables, 0), 2) AS bbl_retained,
           ROUND(COALESCE(d2.borrowing_base_limit_assetco_receivables, 0), 2) AS bbl_assetco,
-          ROUND(COALESCE(d2.discounted_residual_value, d1.discounted_residual_value, 0), 2) AS discounted_rv,
+          ROUND(COALESCE(d2.current_residual_value_net, d1.current_residual_value_net, 0), 2) AS discounted_rv,
           COALESCE(d2.retained_receivable, d1.retained_receivable, 0) AS retained_receivable,
           COALESCE(d2.assetco_receivable, d1.assetco_receivable, 0) AS assetco_receivable,
           COALESCE(d2.customer_number, d1.customer_number, '') AS customer_number,
@@ -2104,10 +2104,13 @@ export async function queryMonthlyBridge(): Promise<{
 export async function queryPPRAnalytics(
   snapDate: string,
   population: "all" | "eligible" | "ineligible" = "all",
+  book: "all" | "assetco" | "retained" = "all",
 ): Promise<import("@/types").PPRAnalyticsSnapshot> {
   let W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1`;
   if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
   if (population === "ineligible") W += ` AND eligible_receivable_flag = 0`;
+  if (book === "assetco")          W += ` AND assetco_receivable = 1`;
+  if (book === "retained")         W += ` AND retained_receivable = 1`;
   const p = { snapDate };
 
   const [tuRows, rayloRows, arrearsRows, eligRows, ineligRows, concRows, loanRows, bookRows] =
@@ -2126,7 +2129,8 @@ export async function queryPPRAnalytics(
             ELSE '751+'
           END AS band,
           COUNT(*) AS count,
-          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance,
+          ROUND(SUM(current_residual_value_net), 2) AS rv
         FROM ${PPR_TABLE}
         WHERE ${W}
         GROUP BY 1
@@ -2152,7 +2156,8 @@ export async function queryPPRAnalytics(
             ELSE '650+'
           END AS band,
           COUNT(*) AS count,
-          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance,
+          ROUND(SUM(current_residual_value_net), 2) AS rv
         FROM ${PPR_TABLE}
         WHERE ${W}
         GROUP BY 1
@@ -2175,7 +2180,8 @@ export async function queryPPRAnalytics(
             ELSE '3+ Payments'
           END AS band,
           COUNT(*) AS count,
-          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance,
+          ROUND(SUM(current_residual_value_net), 2) AS rv
         FROM ${PPR_TABLE}
         WHERE ${W}
         GROUP BY 1
@@ -2187,7 +2193,8 @@ export async function queryPPRAnalytics(
         SELECT
           CASE WHEN eligible_receivable_flag = 1 THEN 'Eligible' ELSE 'Ineligible' END AS band,
           COUNT(*) AS count,
-          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance,
+          ROUND(SUM(current_residual_value_net), 2) AS rv
         FROM ${PPR_TABLE}
         WHERE ${W}
         GROUP BY 1
@@ -2217,6 +2224,7 @@ export async function queryPPRAnalytics(
           COUNTIF(eligible_receivable_flag = 1)        AS eligible_count,
           SUM(CASE WHEN eligible_receivable_flag = 1 THEN outstanding_principal_balance END) AS eligible_balance,
           COUNTIF(payments_in_arrears = 0)             AS current_count,
+          ROUND(SUM(current_residual_value_net), 2)    AS total_rv,
           COUNT(*)                                     AS total_count
         FROM ${PPR_TABLE}
         WHERE ${W}
@@ -2226,13 +2234,15 @@ export async function queryPPRAnalytics(
       runQuery<Record<string, unknown>>(`
         SELECT 'asset' AS type, asset_category AS band,
           COUNT(*) AS count,
-          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance,
+          ROUND(SUM(current_residual_value_net), 2) AS rv
         FROM ${PPR_TABLE} WHERE ${W}
         GROUP BY 1, 2
         UNION ALL
         SELECT 'mfr' AS type, manufacturer AS band,
           COUNT(*) AS count,
-          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance,
+          ROUND(SUM(current_residual_value_net), 2) AS rv
         FROM ${PPR_TABLE} WHERE ${W}
         GROUP BY 1, 2
         UNION ALL
@@ -2243,7 +2253,8 @@ export async function queryPPRAnalytics(
             ELSE 'SME – Regulated'
           END AS band,
           COUNT(*) AS count,
-          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance,
+          ROUND(SUM(current_residual_value_net), 2) AS rv
         FROM ${PPR_TABLE} WHERE ${W}
         GROUP BY 1, 2
         ORDER BY type, count DESC
@@ -2254,7 +2265,8 @@ export async function queryPPRAnalytics(
         SELECT 'term' AS type,
           CAST(loan_term_months AS STRING) AS band,
           COUNT(*) AS count,
-          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance,
+          ROUND(SUM(current_residual_value_net), 2) AS rv
         FROM ${PPR_TABLE} WHERE ${W}
         GROUP BY 1, loan_term_months
         UNION ALL
@@ -2267,7 +2279,8 @@ export async function queryPPRAnalytics(
             ELSE '3y+'
           END AS band,
           COUNT(*) AS count,
-          ROUND(SUM(outstanding_principal_balance), 2) AS balance
+          ROUND(SUM(outstanding_principal_balance), 2) AS balance,
+          ROUND(SUM(current_residual_value_net), 2) AS rv
         FROM ${PPR_TABLE} WHERE ${W}
         GROUP BY 1, 2
         ORDER BY type, CAST(band AS STRING)
@@ -2308,7 +2321,24 @@ export async function queryPPRAnalytics(
           SUM(CASE WHEN not_an_employee_flag = 0           THEN outstanding_principal_balance ELSE 0 END) AS employee_bal,
           SUM(CASE WHEN withdrawn_receivable_flag = 0      THEN outstanding_principal_balance ELSE 0 END) AS withdrawn_bal,
           SUM(CASE WHEN qualifying_equipment_type_flag = 1 THEN outstanding_principal_balance ELSE 0 END) AS qualifying_equipment_bal,
-          SUM(outstanding_principal_balance)                  AS book_total_balance
+          SUM(outstanding_principal_balance)                  AS book_total_balance,
+          SUM(CASE WHEN not_defaulted_flag = 0             THEN current_residual_value_net ELSE 0 END) AS defaulted_rv,
+          SUM(CASE WHEN not_greater_than_2_pia_flag = 0    THEN current_residual_value_net ELSE 0 END) AS two_pia_rv,
+          SUM(CASE WHEN transunion_score_flag = 0          THEN current_residual_value_net ELSE 0 END) AS tu_score_rv,
+          SUM(CASE WHEN raylo_score_flag = 0               THEN current_residual_value_net ELSE 0 END) AS raylo_score_rv,
+          SUM(CASE WHEN asset_return_flag = 0              THEN current_residual_value_net ELSE 0 END) AS asset_return_rv,
+          SUM(CASE WHEN is_settled_flag = 0                THEN current_residual_value_net ELSE 0 END) AS settled_rv,
+          SUM(CASE WHEN max_original_term_36_flag = 0      THEN current_residual_value_net ELSE 0 END) AS term_36_rv,
+          SUM(CASE WHEN non_remediated_nosias_flag = 0     THEN current_residual_value_net ELSE 0 END) AS nosias_rv,
+          SUM(CASE WHEN deceased_flag = 0                  THEN current_residual_value_net ELSE 0 END) AS deceased_rv,
+          SUM(CASE WHEN rgl_own_book_perch_flag = 0        THEN current_residual_value_net ELSE 0 END) AS own_book_rv,
+          SUM(CASE WHEN eligible_fpc_provider_flag = 0     THEN current_residual_value_net ELSE 0 END) AS fpc_provider_rv,
+          SUM(CASE WHEN eligible_ltd_company_flag = 0      THEN current_residual_value_net ELSE 0 END) AS ltd_company_rv,
+          SUM(CASE WHEN origination_balance_max_flag = 0   THEN current_residual_value_net ELSE 0 END) AS balance_max_rv,
+          SUM(CASE WHEN not_an_employee_flag = 0           THEN current_residual_value_net ELSE 0 END) AS employee_rv,
+          SUM(CASE WHEN withdrawn_receivable_flag = 0      THEN current_residual_value_net ELSE 0 END) AS withdrawn_rv,
+          SUM(CASE WHEN qualifying_equipment_type_flag = 1 THEN current_residual_value_net ELSE 0 END) AS qualifying_equipment_rv,
+          SUM(current_residual_value_net)                       AS book_total_rv
         FROM ${PPR_TABLE}
         WHERE _snapshot_date = @snapDate
       `, p),
@@ -2342,44 +2372,48 @@ export async function queryPPRAnalytics(
       band: label,
       count: toNumber(bookFlat[key]),
       balance: toNumber(bookFlat[`${key}_bal`]),
+      rv: toNumber(bookFlat[`${key}_rv`]),
     }))
     .sort((a, b) => b.count - a.count);
   const bookTotalBalance = toNumber(bookFlat.book_total_balance);
+  const bookTotalRv = toNumber(bookFlat.book_total_rv);
 
   // ── Split the UNION ALL results ───────────────────────────────────────────
   type TaggedRow = Record<string, unknown> & { type: unknown };
   const assetCategories = (concRows as TaggedRow[])
     .filter((r) => r.type === "asset")
-    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance) }));
+    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance), rv: toNumber(r.rv) }));
   const manufacturers = (concRows as TaggedRow[])
     .filter((r) => r.type === "mfr")
-    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance) }));
+    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance), rv: toNumber(r.rv) }));
   const businessSplit = (concRows as TaggedRow[])
     .filter((r) => r.type === "biz")
-    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance) }));
+    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance), rv: toNumber(r.rv) }));
 
   const termDistribution = (loanRows as TaggedRow[])
     .filter((r) => r.type === "term")
     .sort((a, b) => toNumber(a.band) - toNumber(b.band))
-    .map((r) => ({ band: `${r.band}m`, count: toNumber(r.count), balance: toNumber(r.balance) }));
+    .map((r) => ({ band: `${r.band}m`, count: toNumber(r.count), balance: toNumber(r.balance), rv: toNumber(r.rv) }));
 
   const SEASON_ORDER = ["0–6m", "6–12m", "1–2y", "2–3y", "3y+"];
   const seasoningBuckets = (loanRows as TaggedRow[])
     .filter((r) => r.type === "season")
     .sort((a, b) => SEASON_ORDER.indexOf(String(a.band)) - SEASON_ORDER.indexOf(String(b.band)))
-    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance) }));
+    .map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance), rv: toNumber(r.rv) }));
 
   const toBands = (rows: Record<string, unknown>[]) =>
-    rows.map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance) }));
+    rows.map((r) => ({ band: String(r.band ?? ""), count: toNumber(r.count), balance: toNumber(r.balance), rv: toNumber(r.rv) }));
 
   return {
     snapDate,
     totalCount:       toNumber(ineligFlat.total_count),
     totalBalance:     toNumber(ineligFlat.total_balance),
+    totalRv:          toNumber(ineligFlat.total_rv),
     eligibleCount:    toNumber(ineligFlat.eligible_count),
     eligibleBalance:  toNumber(ineligFlat.eligible_balance),
     currentCount:     toNumber(ineligFlat.current_count),
     bookTotalBalance,
+    bookTotalRv,
     tuScoreBands:    toBands(tuRows),
     rayloScoreBands: toBands(rayloRows),
     arrearsBuckets:  toBands(arrearsRows),
@@ -2505,11 +2539,14 @@ export async function queryAnalyticsPPRExport(
   population: string,
   chart?: string,
   band?: string,
+  book?: string,
 ): Promise<Record<string, unknown>[]> {
   const queryParams: Record<string, unknown> = { date };
   let W = `_snapshot_date = @date AND fundable_receivable_flag = 1`;
   if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
   if (population === "ineligible") W += ` AND eligible_receivable_flag = 0`;
+  if (book === "assetco")          W += ` AND assetco_receivable = 1`;
+  if (book === "retained")         W += ` AND retained_receivable = 1`;
 
   if (chart && band) {
     const staticMap = ANALYTICS_BAND_FILTERS[chart];

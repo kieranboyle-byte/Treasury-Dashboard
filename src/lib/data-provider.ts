@@ -199,8 +199,9 @@ export async function getAnalyticsPPRExport(
   population: string,
   chart?: string,
   band?: string,
+  book?: string,
 ): Promise<Record<string, unknown>[]> {
   if (isMockMode()) return [];
   const { queryAnalyticsPPRExport } = await import("./bigquery");
-  return queryAnalyticsPPRExport(date, population, chart, band);
+  return queryAnalyticsPPRExport(date, population, chart, band, book);
 }

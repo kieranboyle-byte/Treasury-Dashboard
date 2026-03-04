@@ -92,7 +92,8 @@ function ChartTooltip({
 }
 
 // ── Merge two snapshots into grouped chart data ───────────────────────────────
-// pctTotal1/2: when provided, computes (balance / total * 100) instead of count
+// pctTotal1/2: when provided, computes (field / total * 100) instead of count
+// pctValueKey: which field to use as the numerator in % mode ("balance" or "rv")
 // valueKey: "balance" shows raw £ balances instead of counts
 
 function mergeForChart(
@@ -101,6 +102,7 @@ function mergeForChart(
   pctTotal1?: number,
   pctTotal2?: number,
   valueKey: "count" | "balance" = "count",
+  pctValueKey: "balance" | "rv" = "balance",
 ): Record<string, unknown>[] {
   const allBands = [...new Set([...bands1.map((b) => b.band), ...(bands2 ?? []).map((b) => b.band)])];
   const map1 = new Map(bands1.map((b) => [b.band, b]));
@@ -110,17 +112,21 @@ function mergeForChart(
   return allBands.map((band) => {
     const b1 = map1.get(band);
     const b2 = map2?.get(band);
+    const val1 = pctValueKey === "rv" ? (b1?.rv ?? 0) : (b1?.balance ?? 0);
+    const val2 = pctValueKey === "rv" ? (b2?.rv ?? 0) : (b2?.balance ?? 0);
     return {
       band,
       date1: isPct
-        ? ((b1?.balance ?? 0) / (pctTotal1 || 1)) * 100
+        ? (val1 / (pctTotal1 || 1)) * 100
         : valueKey === "balance" ? (b1?.balance ?? 0) : (b1?.count ?? 0),
       date1_balance: b1?.balance ?? 0,
+      date1_rv: b1?.rv ?? 0,
       ...(map2 ? {
         date2: isPct
-          ? ((b2?.balance ?? 0) / (pctTotal2 || pctTotal1 || 1)) * 100
+          ? (val2 / (pctTotal2 || pctTotal1 || 1)) * 100
           : valueKey === "balance" ? (b2?.balance ?? 0) : (b2?.count ?? 0),
         date2_balance: b2?.balance ?? 0,
+        date2_rv: b2?.rv ?? 0,
       } : {}),
     };
   });
@@ -136,9 +142,11 @@ interface DistChartProps {
   layout?: "vertical" | "horizontal";
   colorFn?: (band: string, idx: number) => string;
   height?: number;
-  // OPB % mode: provide total balances as denominators
+  // OPB/RV % mode: provide total as denominator
   pctTotal1?: number;
   pctTotal2?: number;
+  // Which field to use as numerator in % mode
+  pctValueKey?: "balance" | "rv";
   // Balance mode: show raw £ values instead of counts
   valueKey?: "count" | "balance";
   // Bar click → export PPR for that band on that date
@@ -148,12 +156,12 @@ interface DistChartProps {
 function DistChart({
   bands1, bands2, label1, label2,
   layout = "horizontal", colorFn, height = 220,
-  pctTotal1, pctTotal2, valueKey = "count",
+  pctTotal1, pctTotal2, pctValueKey = "balance", valueKey = "count",
   onBarClick,
 }: DistChartProps) {
   const isPct = pctTotal1 != null;
   const isBalance = valueKey === "balance" && !isPct;
-  const data = mergeForChart(bands1, bands2, pctTotal1, pctTotal2, valueKey);
+  const data = mergeForChart(bands1, bands2, pctTotal1, pctTotal2, valueKey, pctValueKey);
   const isComparison = !!bands2;
 
   const numFmt = isPct
@@ -169,7 +177,7 @@ function DistChart({
       <div className="bg-slate-900 border border-slate-600 rounded px-3 py-2 text-xs shadow-lg">
         <p className="font-medium text-slate-200 mb-1">{label}</p>
         {payload.map((p) => {
-          const rawBal = isPct ? (p.payload[`${p.dataKey}_balance`] ?? 0) : null;
+          const rawBal = isPct ? (p.payload[`${p.dataKey}_${pctValueKey}`] ?? 0) : null;
           const formatted = isPct
             ? `${p.value.toFixed(2)}% (${formatCurrencyCompact(rawBal!)})`
             : isBalance
@@ -255,9 +263,10 @@ function SnapshotKPIs({ snap, label }: { snap: PPRAnalyticsSnapshot; label: stri
   return (
     <div>
       <p className="text-xs text-slate-500 mb-2 font-medium">{label}</p>
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <KPICard label="Agreements" value={snap.totalCount.toLocaleString()} />
         <KPICard label="Pool Balance" value={formatCurrencyCompact(snap.totalBalance)} sub="Outstanding Principal" />
+        <KPICard label="Residual Value" value={formatCurrencyCompact(snap.totalRv)} sub="Current RV Net" />
         <KPICard label="Eligible" value={formatPercent(eligPct)} sub={`${snap.eligibleCount.toLocaleString()} agreements`} />
         <KPICard label="Current" value={formatPercent(currPct)} sub="0 payments in arrears" />
       </div>
@@ -278,8 +287,9 @@ export default function AnalyticsPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [hasRun, setHasRun] = useState(false);
-  const [viewMode, setViewMode] = useState<"count" | "pct">("count");
+  const [viewMode, setViewMode] = useState<"count" | "pct" | "rv">("count");
   const [population, setPopulation] = useState<"all" | "eligible" | "ineligible">("all");
+  const [book, setBook] = useState<"all" | "assetco" | "retained">("all");
 
   // Load available dates
   useEffect(() => {
@@ -302,12 +312,12 @@ export default function AnalyticsPage() {
     setFetchError(null);
     setHasRun(true);
 
-    const url = `/api/analytics?date1=${date1}${date2 ? `&date2=${date2}` : ""}&population=${population}`;
+    const url = `/api/analytics?date1=${date1}${date2 ? `&date2=${date2}` : ""}&population=${population}&book=${book}`;
     fetch(url)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d: PPRAnalyticsResponse) => { setData(d); setIsLoading(false); })
       .catch((err) => { setFetchError(err.message || "Failed to load"); setIsLoading(false); });
-  }, [date1, date2, population]);
+  }, [date1, date2, population, book]);
 
   const snap1 = data?.date1;
   const snap2 = data?.date2;
@@ -315,20 +325,22 @@ export default function AnalyticsPage() {
   const label1 = snap1 ? formatDisplayDate(snap1.snapDate) : "Date 1";
   const label2 = snap2 ? formatDisplayDate(snap2.snapDate) : "Date 2";
 
-  // OPB % mode denominators
+  // % mode denominators (OPB or RV)
   const isPct = viewMode === "pct";
-  const opbTotal1 = isPct ? snap1?.totalBalance : undefined;
-  const opbTotal2 = isPct ? snap2?.totalBalance : undefined;
-  const opbBookTotal1 = isPct ? snap1?.bookTotalBalance : undefined;
-  const opbBookTotal2 = isPct ? snap2?.bookTotalBalance : undefined;
+  const isRv = viewMode === "rv";
+  const pctValueKey = isRv ? "rv" as const : "balance" as const;
+  const opbTotal1 = isPct ? snap1?.totalBalance : isRv ? snap1?.totalRv : undefined;
+  const opbTotal2 = isPct ? snap2?.totalBalance : isRv ? snap2?.totalRv : undefined;
+  const opbBookTotal1 = isPct ? snap1?.bookTotalBalance : isRv ? snap1?.bookTotalRv : undefined;
+  const opbBookTotal2 = isPct ? snap2?.bookTotalBalance : isRv ? snap2?.bookTotalRv : undefined;
 
   // Export helpers — these are used in JSX below
   const exportFullPPR = (snapDate: string) => () => {
-    window.location.href = `/api/analytics-ppr?${new URLSearchParams({ date: snapDate, population }).toString()}`;
+    window.location.href = `/api/analytics-ppr?${new URLSearchParams({ date: snapDate, population, book }).toString()}`;
   };
   const exportBandPPR = (chartType: string) => (band: string, dateKey: "date1" | "date2") => {
     const d = dateKey === "date2" && snap2 ? snap2.snapDate : (snap1?.snapDate ?? date1);
-    window.location.href = `/api/analytics-ppr?${new URLSearchParams({ date: d, population, chart: chartType, band }).toString()}`;
+    window.location.href = `/api/analytics-ppr?${new URLSearchParams({ date: d, population, book, chart: chartType, band }).toString()}`;
   };
 
   const ineligHeight = useMemo(() => {
@@ -384,6 +396,19 @@ export default function AnalyticsPage() {
         </div>
 
         <div>
+          <label className="block text-xs font-medium text-slate-300 mb-1">Book</label>
+          <select
+            value={book}
+            onChange={(e) => setBook(e.target.value as "all" | "assetco" | "retained")}
+            className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500"
+          >
+            <option value="all">All</option>
+            <option value="assetco">AssetCo</option>
+            <option value="retained">Retained</option>
+          </select>
+        </div>
+
+        <div>
           <label className="block text-xs font-medium text-slate-300 mb-1">Population</label>
           <select
             value={population}
@@ -433,7 +458,7 @@ export default function AnalyticsPage() {
       {/* ── View mode tabs ── */}
       {snap1 && !isLoading && (
         <div className="flex gap-1">
-          {(["count", "pct"] as const).map((mode) => (
+          {(["count", "pct", "rv"] as const).map((mode) => (
             <button
               key={mode}
               onClick={() => setViewMode(mode)}
@@ -443,7 +468,7 @@ export default function AnalyticsPage() {
                   : "text-slate-400 hover:bg-slate-800 hover:text-white"
               }`}
             >
-              {mode === "count" ? "By Agreements" : "% OPB"}
+              {mode === "count" ? "By Agreements" : mode === "pct" ? "% OPB" : "% RV"}
             </button>
           ))}
         </div>
@@ -468,7 +493,7 @@ export default function AnalyticsPage() {
                 bands1={snap1.tuScoreBands}
                 bands2={snap2?.tuScoreBands}
                 label1={label1} label2={label2}
-                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
                 onBarClick={exportBandPPR("tu_score")}
               />
@@ -478,12 +503,12 @@ export default function AnalyticsPage() {
                 bands1={snap1.rayloScoreBands}
                 bands2={snap2?.rayloScoreBands}
                 label1={label1} label2={label2}
-                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
                 onBarClick={exportBandPPR("raylo_score")}
               />
             </ChartCard>
-            {!isPct && <>
+            {viewMode === "count" && <>
               <ChartCard title="TransUnion Score (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.tuScoreBands}
@@ -513,12 +538,12 @@ export default function AnalyticsPage() {
                 bands2={snap2?.arrearsBuckets}
                 label1={label1} label2={label2}
                 colorFn={!snap2 ? arrearsColor : undefined}
-                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
                 onBarClick={exportBandPPR("arrears")}
               />
             </ChartCard>
-            {!isPct && (
+            {viewMode === "count" && (
               <ChartCard title="Arrears (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.arrearsBuckets}
@@ -544,7 +569,7 @@ export default function AnalyticsPage() {
                 bands2={snap2?.eligibilitySplit}
                 label1={label1} label2={label2}
                 colorFn={!snap2 ? eligColor : undefined}
-                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
                 onBarClick={exportBandPPR("eligibility")}
               />
@@ -554,7 +579,7 @@ export default function AnalyticsPage() {
                 bands1={snap1.businessSplit}
                 bands2={snap2?.businessSplit}
                 label1={label1} label2={label2}
-                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
                 onBarClick={exportBandPPR("business")}
               />
@@ -564,12 +589,12 @@ export default function AnalyticsPage() {
                 bands1={snap1.businessSplit.filter((b) => b.band.startsWith("SME"))}
                 bands2={snap2?.businessSplit.filter((b) => b.band.startsWith("SME"))}
                 label1={label1} label2={label2}
-                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
                 onBarClick={exportBandPPR("business")}
               />
             </ChartCard>
-            {!isPct && <>
+            {viewMode === "count" && <>
               <ChartCard title="Eligible vs Ineligible (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.eligibilitySplit}
@@ -603,7 +628,7 @@ export default function AnalyticsPage() {
               </ChartCard>
             </>}
           </div>
-          <ChartCard title={isPct ? "Ineligibility Reasons (% of Book OPB)" : "Ineligibility Reasons (Agreement Count)"} onExportPPR={exportFullPPR(snap1.snapDate)}>
+          <ChartCard title={isPct ? "Ineligibility Reasons (% of Book OPB)" : isRv ? "Ineligibility Reasons (% of Book RV)" : "Ineligibility Reasons (Agreement Count)"} onExportPPR={exportFullPPR(snap1.snapDate)}>
             <DistChart
               bands1={snap1.ineligibleReasons}
               bands2={snap2?.ineligibleReasons}
@@ -611,11 +636,11 @@ export default function AnalyticsPage() {
               layout="vertical"
               height={ineligHeight}
               colorFn={!snap2 ? () => C_AMBER : undefined}
-              pctTotal1={opbBookTotal1} pctTotal2={opbBookTotal2}
+              pctTotal1={opbBookTotal1} pctTotal2={opbBookTotal2} pctValueKey={pctValueKey}
               onBarClick={exportBandPPR("inelig_reason")}
             />
           </ChartCard>
-          {!isPct && (
+          {viewMode === "count" && (
             <ChartCard title="Ineligibility Reasons (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.ineligibleReasons}
@@ -640,12 +665,12 @@ export default function AnalyticsPage() {
                 bands1={snap1.assetCategories}
                 bands2={snap2?.assetCategories}
                 label1={label1} label2={label2}
-                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
                 onBarClick={exportBandPPR("asset_category")}
               />
             </ChartCard>
-            {!isPct && (
+            {viewMode === "count" && (
               <ChartCard title="Asset Category (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.assetCategories}
@@ -669,7 +694,7 @@ export default function AnalyticsPage() {
               onBarClick={exportBandPPR("manufacturer")}
             />
           </ChartCard>
-          {!isPct && (
+          {viewMode === "count" && (
             <ChartCard title="Manufacturer (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
               <DistChart
                 bands1={snap1.manufacturers}
@@ -693,7 +718,7 @@ export default function AnalyticsPage() {
                 bands1={snap1.termDistribution}
                 bands2={snap2?.termDistribution}
                 label1={label1} label2={label2}
-                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
                 onBarClick={exportBandPPR("term")}
               />
@@ -703,12 +728,12 @@ export default function AnalyticsPage() {
                 bands1={snap1.seasoningBuckets}
                 bands2={snap2?.seasoningBuckets}
                 label1={label1} label2={label2}
-                pctTotal1={opbTotal1} pctTotal2={opbTotal2}
+                pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey}
                 height={220}
                 onBarClick={exportBandPPR("seasoning")}
               />
             </ChartCard>
-            {!isPct && <>
+            {viewMode === "count" && <>
               <ChartCard title="Original Term (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
                 <DistChart
                   bands1={snap1.termDistribution}

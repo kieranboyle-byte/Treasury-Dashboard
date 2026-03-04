@@ -24,15 +24,21 @@ export async function GET(request: NextRequest) {
   }
   const population = populationRaw as "all" | "eligible" | "ineligible";
 
-  const cacheKey = `analytics:${date1}${date2 ? `:${date2}` : ""}:${population}`;
+  const bookRaw = request.nextUrl.searchParams.get("book") ?? "all";
+  if (!["all", "assetco", "retained"].includes(bookRaw)) {
+    return NextResponse.json({ error: "Invalid book (all|assetco|retained)" }, { status: 400 });
+  }
+  const book = bookRaw as "all" | "assetco" | "retained";
+
+  const cacheKey = `analytics:${date1}${date2 ? `:${date2}` : ""}:${population}:${book}`;
 
   try {
     const cached = getCached<PPRAnalyticsResponse>(cacheKey);
     if (cached) return NextResponse.json(cached, { headers: CACHE_HEADERS });
 
     const [snap1, snap2] = await Promise.all([
-      withRetry(() => queryPPRAnalytics(date1, population)),
-      date2 ? withRetry(() => queryPPRAnalytics(date2, population)) : Promise.resolve(undefined),
+      withRetry(() => queryPPRAnalytics(date1, population, book)),
+      date2 ? withRetry(() => queryPPRAnalytics(date2, population, book)) : Promise.resolve(undefined),
     ]);
 
     const response: PPRAnalyticsResponse = { date1: snap1, ...(snap2 ? { date2: snap2 } : {}) };
