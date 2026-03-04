@@ -92,6 +92,16 @@ export async function getBridgeDrilldownData(
   return queryBridgeDrilldown(date1, date2, sort);
 }
 
+export async function getBridgePPRExport(
+  date1: string,
+  date2: string,
+  sort: number
+): Promise<Record<string, unknown>[]> {
+  if (isMockMode()) return [];
+  const { queryBridgePPRExport } = await import("./bigquery");
+  return queryBridgePPRExport(date1, date2, sort);
+}
+
 export async function getDataQualityData(
   days: number
 ): Promise<DataQualityRow[]> {

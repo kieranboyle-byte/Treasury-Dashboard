@@ -226,7 +226,16 @@ export interface BridgeBucketRow {
   d2_bbl_total: number;
   d2_fundable_flag: number;
   // context
+  customer_number: string;
+  display_name: string;
+  fpc_provider: string;
   principal: number;
+  fundable_receivables_balance: number;
+  bbl_retained: number;
+  bbl_assetco: number;
+  discounted_rv: number;
+  retained_receivable: number;
+  assetco_receivable: number;
   for_business: boolean | null;
   non_enrolment_exclusion_flag: number;
   asset_category: string;
@@ -259,6 +268,8 @@ export interface BridgeBucketRow {
   asset_return_flag: number;
   withdrawn_receivable_flag: number;
   designated_ineligible_flag: number;
+  qualifying_receivable_flag: number;
+  ineligible_flag: number;
 }
 
 export interface BridgeDrilldownResponse {

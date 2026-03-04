@@ -646,6 +646,15 @@ export async function queryBridgeDrilldown(
           COALESCE(d2.agreement_started_date, d1.agreement_started_date) AS agreement_started_date,
           d1.settled_date AS settled_d1, d2.settled_date AS settled_d2,
           COALESCE(d2.principal_net_total_due, 0) AS principal,
+          COALESCE(d2.fundable_receivables_balance, d1.fundable_receivables_balance, 0) AS fundable_receivables_balance,
+          ROUND(COALESCE(d2.borrowing_base_limit_retained_receivables, 0), 2) AS bbl_retained,
+          ROUND(COALESCE(d2.borrowing_base_limit_assetco_receivables, 0), 2) AS bbl_assetco,
+          ROUND(COALESCE(d2.discounted_residual_value, d1.discounted_residual_value, 0), 2) AS discounted_rv,
+          COALESCE(d2.retained_receivable, d1.retained_receivable, 0) AS retained_receivable,
+          COALESCE(d2.assetco_receivable, d1.assetco_receivable, 0) AS assetco_receivable,
+          COALESCE(d2.customer_number, d1.customer_number, '') AS customer_number,
+          COALESCE(d2.display_name, d1.display_name, '') AS display_name,
+          COALESCE(d2.fpc_provider, d1.fpc_provider, '') AS fpc_provider,
           d2.for_business, d2.non_enrolment_exclusion_flag,
           d2.asset_category, d2.merchant_name, d2.transunion_score,
           COALESCE(d1.advance_rate, 0) AS ar1, COALESCE(d2.advance_rate, 0) AS ar2,
@@ -678,6 +687,8 @@ export async function queryBridgeDrilldown(
           COALESCE(d2.asset_return_flag, d1.asset_return_flag, 0) AS asset_return_flag,
           COALESCE(d2.withdrawn_receivable_flag, d1.withdrawn_receivable_flag, 0) AS withdrawn_receivable_flag,
           COALESCE(d2.designated_ineligible_flag, d1.designated_ineligible_flag, 0) AS designated_ineligible_flag,
+          COALESCE(d2.qualifying_receivable_flag, d1.qualifying_receivable_flag, 0) AS qualifying_receivable_flag,
+          COALESCE(d2.ineligible_flag, d1.ineligible_flag, 0) AS ineligible_flag,
           ${BRIDGE_CATEGORY_CASE}
         FROM d2
         FULL OUTER JOIN d1 ON d2.agreement_number = d1.agreement_number
@@ -690,7 +701,16 @@ export async function queryBridgeDrilldown(
       ar1, ar2,
       old_bbl, new_bbl,
       d1_fundable_flag, d2_fundable_flag,
+      customer_number,
+      display_name,
+      fpc_provider,
       principal,
+      fundable_receivables_balance,
+      bbl_retained,
+      bbl_assetco,
+      discounted_rv,
+      retained_receivable,
+      assetco_receivable,
       for_business,
       non_enrolment_exclusion_flag,
       asset_category,
@@ -720,6 +740,8 @@ export async function queryBridgeDrilldown(
       asset_return_flag,
       withdrawn_receivable_flag,
       designated_ineligible_flag,
+      qualifying_receivable_flag,
+      ineligible_flag,
       ROUND(new_bbl - old_bbl, 2) AS bbl_change
     FROM combined
     WHERE ${bucketFilter}
@@ -741,7 +763,16 @@ export async function queryBridgeDrilldown(
     d2_advance_rate: toNumber(r.ar2),
     d2_bbl_total: toNumber(r.new_bbl),
     d2_fundable_flag: toNumber(r.d2_fundable_flag),
+    customer_number: String(r.customer_number ?? ""),
+    display_name: String(r.display_name ?? ""),
+    fpc_provider: String(r.fpc_provider ?? ""),
     principal: toNumber(r.principal),
+    fundable_receivables_balance: toNumber(r.fundable_receivables_balance),
+    bbl_retained: toNumber(r.bbl_retained),
+    bbl_assetco: toNumber(r.bbl_assetco),
+    discounted_rv: toNumber(r.discounted_rv),
+    retained_receivable: toNumber(r.retained_receivable),
+    assetco_receivable: toNumber(r.assetco_receivable),
     for_business: r.for_business != null ? Boolean(r.for_business) : null,
     non_enrolment_exclusion_flag: toNumber(r.non_enrolment_exclusion_flag),
     asset_category: String(r.asset_category ?? ""),
@@ -772,6 +803,8 @@ export async function queryBridgeDrilldown(
     asset_return_flag: toNumber(r.asset_return_flag),
     withdrawn_receivable_flag: toNumber(r.withdrawn_receivable_flag),
     designated_ineligible_flag: toNumber(r.designated_ineligible_flag),
+    qualifying_receivable_flag: toNumber(r.qualifying_receivable_flag),
+    ineligible_flag: toNumber(r.ineligible_flag),
   }));
 
   const totalBblChange = bucketRows.reduce((sum, r) => sum + r.bbl_change, 0);
@@ -786,7 +819,41 @@ export async function queryBridgeDrilldown(
   };
 }
 
-// ─── 9. Forecast Decomposition (Honeybear + Quilam BBL) ─────────────────────
+// ─── 9. Bridge PPR Full Export ────────────────────────────────────────────────
+
+export async function queryBridgePPRExport(
+  date1: string,
+  date2: string,
+  sort: number
+): Promise<Record<string, unknown>[]> {
+  const bucketFilter = getBucketFilter(sort);
+
+  const sql = `
+    WITH
+      d1 AS (
+        SELECT * FROM ${PPR_TABLE} WHERE _snapshot_date = @date1
+      ),
+      d2 AS (
+        SELECT * FROM ${PPR_TABLE} WHERE _snapshot_date = @date2
+      ),
+      bridge_numbers AS (
+        SELECT COALESCE(d2.agreement_number, d1.agreement_number) AS agreement_number
+        FROM d2
+        FULL OUTER JOIN d1 ON d2.agreement_number = d1.agreement_number
+        WHERE ${bucketFilter}
+      )
+    SELECT p.*
+    FROM ${PPR_TABLE} p
+    INNER JOIN bridge_numbers b ON p.agreement_number = b.agreement_number
+    WHERE p._snapshot_date = @date2
+    ORDER BY p.agreement_number
+    LIMIT 25000
+  `;
+
+  return runQuery<Record<string, unknown>>(sql, { date1, date2 });
+}
+
+// ─── 10. Forecast Decomposition (Honeybear + Quilam BBL) ─────────────────────
 
 import {
   DailyDecompositionRow,

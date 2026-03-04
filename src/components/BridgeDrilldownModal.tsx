@@ -448,6 +448,9 @@ export default function BridgeDrilldownModal({
   const handleExportAgreementsCSV = () => {
     window.location.href = `/api/bridge-drilldown?${new URLSearchParams({ date1, date2, sort: String(sort), format: "csv" })}`;
   };
+  const handleExportPPRCSV = () => {
+    window.location.href = `/api/bridge-ppr?${new URLSearchParams({ date1, date2, sort: String(sort) })}`;
+  };
   const handleExportSummaryCSV = () => exportSummaryCSV(eligibilitySummary, bucketName, date1, date2);
 
   const sortArrow = (f: SortField) => sortField === f ? (sortDir === "asc" ? " ▲" : " ▼") : "";
@@ -492,6 +495,12 @@ export default function BridgeDrilldownModal({
                   className="px-4 py-2 text-sm font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-600 transition-colors"
                 >
                   Export CSV
+                </button>
+                <button
+                  onClick={handleExportPPRCSV}
+                  className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-600 transition-colors"
+                >
+                  Export PPR
                 </button>
               </>
             )}
