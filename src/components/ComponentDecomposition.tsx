@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, Fragment } from "react";
+import { useState, useMemo } from "react";
 import {
   LineChart,
   Line,
@@ -55,22 +55,12 @@ interface DecompRow {
   originationAov: number | null;
 }
 
-interface DrilldownAgreement {
-  agreement_number: string;
-  driver: string;
-  amount: number;
-  outstanding_principal: number;
-  principal_and_interest_due: number;
-}
-
 const DRIVER_COLORS: Record<string, string> = {
   originations: "#22c55e",   // green
   amortisation: "#ef4444",   // red
   cancellations: "#f97316",  // orange
   defaults: "#a855f7",       // purple
 };
-
-const DRIVER_TABS = ["originations", "amortisation", "cancellations", "defaults"] as const;
 
 const TERM_LABELS = ["12m", "24m", "36m", "monthly_rolling", "monitor"] as const;
 
@@ -422,63 +412,7 @@ export default function ComponentDecomposition({
     .map((d) => d.date)
     .filter((_, i) => i % 7 === 0);
 
-  // ── Drill-down state ──
-  const [expandedDate, setExpandedDate] = useState<string | null>(null);
-  const [activeDriverTab, setActiveDriverTab] = useState<string>("originations");
-  const [drilldownData, setDrilldownData] = useState<DrilldownAgreement[]>([]);
-  const [drilldownLoading, setDrilldownLoading] = useState(false);
-  const [drilldownError, setDrilldownError] = useState<string | null>(null);
-
-  // Track per-date agreement counts (populated when drilldown is fetched)
-  const [dateCounts, setDateCounts] = useState<Record<string, { originations: number; defaults: number }>>({});
   const [showAssumptions, setShowAssumptions] = useState(false);
-
-  const handleRowClick = useCallback(async (row: DecompRow) => {
-    // Only allow drill-down on actual rows (we have BQ data for those)
-    if (row.source !== "actual") return;
-
-    if (expandedDate === row.date) {
-      setExpandedDate(null);
-      return;
-    }
-
-    setExpandedDate(row.date);
-    setActiveDriverTab("originations");
-    setDrilldownLoading(true);
-    setDrilldownError(null);
-
-    try {
-      const res = await fetch(`/api/forecast/drilldown?date=${row.snapshotDate}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data: DrilldownAgreement[] = await res.json();
-      setDrilldownData(data);
-
-      // Count originations and defaults for the row
-      const origCount = data.filter((a) => a.driver === "originations").length;
-      const defCount = data.filter((a) => a.driver === "defaults").length;
-      setDateCounts((prev) => ({
-        ...prev,
-        [row.date]: { originations: origCount, defaults: defCount },
-      }));
-    } catch (err) {
-      setDrilldownError(err instanceof Error ? err.message : "Failed to load");
-      setDrilldownData([]);
-    } finally {
-      setDrilldownLoading(false);
-    }
-  }, [expandedDate]);
-
-  const filteredDrilldown = useMemo(() => {
-    return drilldownData.filter((a) => a.driver === activeDriverTab);
-  }, [drilldownData, activeDriverTab]);
-
-  const driverCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const a of drilldownData) {
-      counts[a.driver] = (counts[a.driver] ?? 0) + 1;
-    }
-    return counts;
-  }, [drilldownData]);
 
   return (
     <div className="space-y-4">
@@ -600,9 +534,7 @@ export default function ComponentDecomposition({
                 <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">AOV</th>
                 <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Amortisation</th>
                 <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Cancellations</th>
-                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-center font-semibold">Canc #</th>
                 <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Defaults</th>
-                <th className="text-xs text-slate-400 uppercase px-4 py-3 text-center font-semibold">Def #</th>
                 <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">Net Change</th>
                 <th className="text-xs text-slate-400 uppercase px-4 py-3 text-right font-semibold">BBL</th>
               </tr>
@@ -610,21 +542,9 @@ export default function ComponentDecomposition({
             <tbody>
               {filteredRows.map((row) => {
                 const net = row.originations + row.amortisation + row.cancellations + row.defaults;
-                const isExpanded = expandedDate === row.date;
-                const isActual = row.source === "actual";
-                const counts = dateCounts[row.date];
                 return (
-                  <Fragment key={row.key}>
-                    <tr
-                      onClick={() => handleRowClick(row)}
-                      className={`border-b border-slate-800 ${row.source === "forecast" ? "bg-amber-900/5" : ""} ${isActual ? "cursor-pointer hover:bg-slate-800/60" : ""} ${isExpanded ? "bg-slate-800/40" : ""}`}
-                    >
+                  <tr key={row.key} className={`border-b border-slate-800 ${row.source === "forecast" ? "bg-amber-900/5" : ""}`}>
                       <td className="px-4 py-2 text-slate-300 tabular-nums">
-                        {isActual && (
-                          <span className="inline-block w-4 text-slate-500 mr-1">
-                            {isExpanded ? "\u25BC" : "\u25B6"}
-                          </span>
-                        )}
                         {row.date}
                       </td>
                       <td className="px-4 py-2 text-center">
@@ -634,20 +554,14 @@ export default function ComponentDecomposition({
                       </td>
                       <td className="px-4 py-2 text-right tabular-nums" style={{ color: DRIVER_COLORS.originations }}>{formatCell(row.originations)}</td>
                       <td className="px-4 py-2 text-center tabular-nums text-slate-400 text-xs">
-                        {row.originationCount != null ? row.originationCount : (counts ? counts.originations : "—")}
+                        {row.originationCount != null ? row.originationCount : "—"}
                       </td>
                       <td className="px-4 py-2 text-right tabular-nums text-slate-400 text-xs">
                         {row.originationAov != null ? formatCell(row.originationAov) : "—"}
                       </td>
                       <td className="px-4 py-2 text-right tabular-nums" style={{ color: DRIVER_COLORS.amortisation }}>{formatCell(row.amortisation)}</td>
                       <td className="px-4 py-2 text-right tabular-nums" style={{ color: DRIVER_COLORS.cancellations }}>{formatCell(row.cancellations)}</td>
-                      <td className="px-4 py-2 text-center tabular-nums text-slate-400 text-xs">
-                        {row.cancellationCount != null ? row.cancellationCount : "—"}
-                      </td>
                       <td className="px-4 py-2 text-right tabular-nums" style={{ color: DRIVER_COLORS.defaults }}>{formatCell(row.defaults)}</td>
-                      <td className="px-4 py-2 text-center tabular-nums text-slate-400 text-xs">
-                        {row.defaultCount != null ? row.defaultCount : (counts ? counts.defaults : "—")}
-                      </td>
                       <td className={`px-4 py-2 text-right tabular-nums font-semibold ${net >= 0 ? "text-green-400" : "text-red-400"}`}>{formatCell(net)}</td>
                       <td className="px-4 py-2 text-right tabular-nums text-slate-200 font-medium">
                         {row.source === "forecast" && row.p50Bbl != null
@@ -655,86 +569,6 @@ export default function ComponentDecomposition({
                           : row.bbl != null ? formatAmount(row.bbl) : "—"}
                       </td>
                     </tr>
-
-                    {/* Drill-down panel */}
-                    {isExpanded && isActual && (
-                      <tr key={`drill-${row.date}`}>
-                        <td colSpan={12} className="p-0">
-                          <div className="bg-slate-800/30 border-t border-slate-700 px-4 py-3">
-                            {/* Driver tabs */}
-                            <div className="flex gap-1 mb-3">
-                              {DRIVER_TABS.map((driver) => (
-                                <button
-                                  key={driver}
-                                  onClick={(e) => { e.stopPropagation(); setActiveDriverTab(driver); }}
-                                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                                    activeDriverTab === driver
-                                      ? "text-white"
-                                      : "bg-slate-800 text-slate-400 hover:text-slate-200"
-                                  }`}
-                                  style={activeDriverTab === driver ? { backgroundColor: DRIVER_COLORS[driver] + "33", color: DRIVER_COLORS[driver] } : undefined}
-                                >
-                                  {formatDriverLabel(driver)}
-                                  {driverCounts[driver] != null && (
-                                    <span className="ml-1.5 text-[10px] opacity-70">({driverCounts[driver]})</span>
-                                  )}
-                                </button>
-                              ))}
-                            </div>
-
-                            {/* Loading / Error / Data */}
-                            {drilldownLoading ? (
-                              <div className="flex items-center gap-2 py-4 text-sm text-slate-400">
-                                <div className="animate-spin h-4 w-4 border-2 border-slate-600 border-t-blue-400 rounded-full" />
-                                Loading agreements...
-                              </div>
-                            ) : drilldownError ? (
-                              <p className="text-sm text-red-400 py-2">Error: {drilldownError}</p>
-                            ) : filteredDrilldown.length === 0 ? (
-                              <p className="text-sm text-slate-500 py-2">No {formatDriverLabel(activeDriverTab).toLowerCase()} agreements for this date.</p>
-                            ) : (
-                              <div className="max-h-64 overflow-y-auto">
-                                <table className="w-full text-xs">
-                                  <thead>
-                                    <tr className="border-b border-slate-700">
-                                      <th className="text-slate-400 uppercase px-3 py-2 text-left font-semibold">Agreement</th>
-                                      <th className="text-slate-400 uppercase px-3 py-2 text-right font-semibold">Amount</th>
-                                      <th className="text-slate-400 uppercase px-3 py-2 text-right font-semibold">Outstanding Principal</th>
-                                      <th className="text-slate-400 uppercase px-3 py-2 text-right font-semibold">P&I Due</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody>
-                                    {filteredDrilldown.map((a) => (
-                                      <tr key={a.agreement_number} className="border-b border-slate-800/50">
-                                        <td className="px-3 py-1.5 text-slate-300 font-mono">{a.agreement_number}</td>
-                                        <td className="px-3 py-1.5 text-right tabular-nums" style={{ color: DRIVER_COLORS[activeDriverTab] }}>{formatAmount(a.amount)}</td>
-                                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-400">{formatAmount(a.outstanding_principal)}</td>
-                                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-400">{formatAmount(a.principal_and_interest_due)}</td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                  <tfoot>
-                                    <tr className="border-t border-slate-700">
-                                      <td className="px-3 py-2 text-slate-300 font-semibold">Total ({filteredDrilldown.length})</td>
-                                      <td className="px-3 py-2 text-right tabular-nums font-semibold" style={{ color: DRIVER_COLORS[activeDriverTab] }}>
-                                        {formatAmount(filteredDrilldown.reduce((s, a) => s + a.amount, 0))}
-                                      </td>
-                                      <td className="px-3 py-2 text-right tabular-nums text-slate-400 font-semibold">
-                                        {formatAmount(filteredDrilldown.reduce((s, a) => s + a.outstanding_principal, 0))}
-                                      </td>
-                                      <td className="px-3 py-2 text-right tabular-nums text-slate-400 font-semibold">
-                                        {formatAmount(filteredDrilldown.reduce((s, a) => s + a.principal_and_interest_due, 0))}
-                                      </td>
-                                    </tr>
-                                  </tfoot>
-                                </table>
-                              </div>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
                 );
               })}
             </tbody>

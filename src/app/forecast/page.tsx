@@ -136,6 +136,7 @@ export default function ForecastPage() {
   const [reforecastVariance, setReforecastVariance] = useState<ReforecastVarianceRow[] | undefined>(undefined);
   const [isReforecasting, setIsReforecasting] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const reforecastAbortRef = useRef<AbortController | null>(null);
 
   // Abort in-flight reforecast on unmount
@@ -224,6 +225,17 @@ export default function ForecastPage() {
           >
             {showSummary ? "Hide Summary" : "Summary"}
           </button>
+          <button
+            onClick={() => setShowDiagnostics((v) => !v)}
+            className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+              showDiagnostics
+                ? "bg-blue-600 text-white"
+                : "bg-slate-800 border border-slate-600 text-slate-400 hover:text-white hover:bg-slate-700"
+            }`}
+            title="Model diagnostics"
+          >
+            {showDiagnostics ? "Hide Diagnostics" : "Diagnostics"}
+          </button>
         </div>
         <button
           onClick={handleReforecast}
@@ -246,6 +258,7 @@ export default function ForecastPage() {
       </div>
 
       {showSummary && <ModelSummaryPanel forecast={forecast} backtest={backtest} />}
+      {showDiagnostics && <ModelDiagnostics diagnostics={forecast.diagnostics} />}
 
       <DataMaturityBar
         phase={forecast.diagnostics.phase}
@@ -281,9 +294,6 @@ export default function ForecastPage() {
         />
       </CollapsiblePanel>
 
-      <CollapsiblePanel title="Model Diagnostics">
-        <ModelDiagnostics diagnostics={forecast.diagnostics} />
-      </CollapsiblePanel>
     </div>
   );
 }

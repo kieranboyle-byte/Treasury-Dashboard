@@ -10,7 +10,6 @@ const NAV_ITEMS = [
   { label: "Bridge", href: "/bridge", entities: ["quilam"] },
   { label: "Forecast", href: "/forecast", entities: ["quilam"] },
   { label: "Data Quality", href: "/data-quality", entities: ["quilam"] },
-  { label: "Search", href: "/search", entities: ["quilam"] },
 ];
 
 export default function SubNav() {
