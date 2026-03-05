@@ -2109,6 +2109,7 @@ export async function queryPPRAnalytics(
   bizTypes?: string[],
   deviceType?: string,
   manufacturer?: string,
+  agreementType?: string,
 ): Promise<import("@/types").PPRAnalyticsSnapshot> {
   let W = `_snapshot_date = @snapDate`;
   if (population !== "ineligible" && population !== "total") W += ` AND fundable_receivable_flag = 1`;
@@ -2127,8 +2128,9 @@ export async function queryPPRAnalytics(
     if (bizTypes.includes("sme_reg"))   parts.push(`(for_business = TRUE AND structure_type NOT IN ('limited_company','limited_liability_partnership'))`);
     if (parts.length) W += ` AND (${parts.join(" OR ")})`;
   }
-  if (deviceType)   { p.deviceType = deviceType;     W += ` AND asset_category = @deviceType`; }
-  if (manufacturer) { p.manufacturer = manufacturer; W += ` AND merchant_name = @manufacturer`; }
+  if (deviceType)     { p.deviceType = deviceType;         W += ` AND asset_category = @deviceType`; }
+  if (manufacturer)   { p.manufacturer = manufacturer;     W += ` AND merchant_name = @manufacturer`; }
+  if (agreementType)  { p.agreementType = agreementType;   W += ` AND agreement_type = @agreementType`; }
 
   // Wbook: same filters as W but without population/fundable constraint — used for query #8
   // (whole-book ineligibility reasons). Must reference all the same @params as p.
@@ -2144,8 +2146,9 @@ export async function queryPPRAnalytics(
     if (bizTypes.includes("sme_reg"))   bparts.push(`(for_business = TRUE AND structure_type NOT IN ('limited_company','limited_liability_partnership'))`);
     if (bparts.length) Wbook += ` AND (${bparts.join(" OR ")})`;
   }
-  if (deviceType)   Wbook += ` AND asset_category = @deviceType`;
-  if (manufacturer) Wbook += ` AND merchant_name = @manufacturer`;
+  if (deviceType)    Wbook += ` AND asset_category = @deviceType`;
+  if (manufacturer)  Wbook += ` AND merchant_name = @manufacturer`;
+  if (agreementType) Wbook += ` AND agreement_type = @agreementType`;
 
   const [tuRows, rayloRows, arrearsRows, eligRows, ineligRows, concRows, loanRows, bookRows] =
     await Promise.all([
@@ -2500,6 +2503,7 @@ export async function queryOriginationsChart(
   bizTypes?: string[],
   deviceType?: string,
   manufacturer?: string,
+  agreementType?: string,
 ): Promise<import("@/types").OriginationsChartRow[]> {
   let W = `CAST(_snapshot_date AS DATE) = DATE_ADD(CAST(agreement_started_date AS DATE), INTERVAL 1 DAY) AND fundable_receivable_flag = 1 AND agreement_started_date IS NOT NULL AND CAST(agreement_started_date AS DATE) BETWEEN @rangeStart AND @rangeEnd`;
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
@@ -2514,8 +2518,9 @@ export async function queryOriginationsChart(
     if (bizTypes.includes("sme_reg"))   parts.push(`(for_business = TRUE AND structure_type NOT IN ('limited_company','limited_liability_partnership'))`);
     if (parts.length) W += ` AND (${parts.join(" OR ")})`;
   }
-  if (deviceType)   { p.deviceType = deviceType;     W += ` AND asset_category = @deviceType`; }
-  if (manufacturer) { p.manufacturer = manufacturer; W += ` AND merchant_name = @manufacturer`; }
+  if (deviceType)    { p.deviceType = deviceType;         W += ` AND asset_category = @deviceType`; }
+  if (manufacturer)  { p.manufacturer = manufacturer;     W += ` AND merchant_name = @manufacturer`; }
+  if (agreementType) { p.agreementType = agreementType;   W += ` AND agreement_type = @agreementType`; }
 
   const rows = await runQuery<Record<string, unknown>>(`
     SELECT
@@ -2545,6 +2550,7 @@ export async function queryOriginationsDrilldown(
   deviceType?: string,
   manufacturer?: string,
   narrow = true, // true = drilldown columns (JSON); false = SELECT * (CSV)
+  agreementType?: string,
 ): Promise<Record<string, unknown>[]> {
   let W = `CAST(_snapshot_date AS DATE) = DATE_ADD(@agreementDate, INTERVAL 1 DAY) AND fundable_receivable_flag = 1 AND CAST(agreement_started_date AS DATE) = @agreementDate`;
   if (eligibility === "eligible")   W += ` AND ineligible_flag = 0`;
@@ -2561,8 +2567,9 @@ export async function queryOriginationsDrilldown(
     if (bizTypes.includes("sme_reg"))   parts.push(`(for_business = TRUE AND structure_type NOT IN ('limited_company','limited_liability_partnership'))`);
     if (parts.length) W += ` AND (${parts.join(" OR ")})`;
   }
-  if (deviceType)   { p.deviceType = deviceType;     W += ` AND asset_category = @deviceType`; }
-  if (manufacturer) { p.manufacturer = manufacturer; W += ` AND merchant_name = @manufacturer`; }
+  if (deviceType)    { p.deviceType = deviceType;         W += ` AND asset_category = @deviceType`; }
+  if (manufacturer)  { p.manufacturer = manufacturer;     W += ` AND merchant_name = @manufacturer`; }
+  if (agreementType) { p.agreementType = agreementType;   W += ` AND agreement_type = @agreementType`; }
 
   const selectCols = narrow
     ? `agreement_number, display_name, merchant_name, asset_category, for_business,
@@ -2715,6 +2722,7 @@ export async function queryAnalyticsPPRExport(
   deviceType?: string,
   manufacturer?: string,
   narrow = false, // true = drilldown columns only (JSON); false = SELECT * (CSV)
+  agreementType?: string,
 ): Promise<Record<string, unknown>[]> {
   const queryParams: Record<string, unknown> = { date };
   let W = `_snapshot_date = @date`;
@@ -2738,6 +2746,7 @@ export async function queryAnalyticsPPRExport(
   }
   if (deviceType)        { queryParams.deviceType = deviceType;         W += ` AND asset_category = @deviceType`; }
   if (manufacturer)      { queryParams.manufacturer = manufacturer;     W += ` AND merchant_name = @manufacturer`; }
+  if (agreementType)     { queryParams.agreementType = agreementType;   W += ` AND agreement_type = @agreementType`; }
 
   if (chart && band) {
     const staticMap = ANALYTICS_BAND_FILTERS[chart];

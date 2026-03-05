@@ -299,6 +299,7 @@ export default function AnalyticsPage() {
   const [bizTypes, setBizTypes] = useState<Set<string>>(new Set(["consumer", "sme_unreg", "sme_reg"]));
   const [deviceType, setDeviceType] = useState("all");
   const [manufacturer, setManufacturer] = useState("all");
+  const [agreementType, setAgreementType] = useState("all");
 
   // Drilldown state
   const [drilldown, setDrilldown] = useState<{
@@ -350,6 +351,7 @@ export default function AnalyticsPage() {
     // Send bizTypes only when a strict subset is selected (not all 3)
     if (bizTypesKey && bizTypesKey.split(",").length < 3) params.set("bizTypes", bizTypesKey);
     if (deviceType !== "all") params.set("deviceType", deviceType);
+    if (agreementType !== "all") params.set("agreementType", agreementType);
     // manufacturer reset on each run — don't send it here
 
     fetch(`/api/analytics?${params.toString()}`)
@@ -357,7 +359,7 @@ export default function AnalyticsPage() {
       .then((d: PPRAnalyticsResponse) => { setData(d); setIsLoading(false); })
       .catch((err) => { setFetchError(err.message || "Failed to load"); setIsLoading(false); });
 
-  }, [date1, date2, population, book, funder, bizTypesKey, deviceType]);
+  }, [date1, date2, population, book, funder, bizTypesKey, deviceType, agreementType]);
 
   // Originations fetch — called on first run and whenever filters change live
   const fetchOriginations = useCallback(() => {
@@ -375,11 +377,12 @@ export default function AnalyticsPage() {
     if (funder !== "all") origParams.set("funder", funder);
     if (bizTypesKey && bizTypesKey.split(",").length < 3) origParams.set("bizTypes", bizTypesKey);
     if (deviceType !== "all") origParams.set("deviceType", deviceType);
+    if (agreementType !== "all") origParams.set("agreementType", agreementType);
     fetch(`/api/analytics-originations?${origParams.toString()}`)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d: { rows: OriginationsChartRow[] }) => { setOriginationsData(d.rows ?? []); setOriginationsLoading(false); })
       .catch(() => { setOriginationsLoading(false); });
-  }, [date1, date2, book, funder, bizTypesKey, deviceType]);
+  }, [date1, date2, book, funder, bizTypesKey, deviceType, agreementType]);
 
   // Live-update originations when filters change (only after first run)
   useEffect(() => {
@@ -417,8 +420,9 @@ export default function AnalyticsPage() {
     if (bizTypesKey && bizTypesKey.split(",").length < 3) p.bizTypes = bizTypesKey;
     if (deviceType !== "all") p.deviceType = deviceType;
     if (manufacturer !== "all") p.manufacturer = manufacturer;
+    if (agreementType !== "all") p.agreementType = agreementType;
     return new URLSearchParams(p);
-  }, [population, book, funder, bizTypesKey, deviceType, manufacturer]);
+  }, [population, book, funder, bizTypesKey, deviceType, manufacturer, agreementType]);
 
   // Full PPR export for ChartCard buttons (no band filter)
   const exportFullPPR = (snapDate: string) => () => {
@@ -463,6 +467,7 @@ export default function AnalyticsPage() {
     if (funder !== "all") p.set("funder", funder);
     if (bizTypesKey && bizTypesKey.split(",").length < 3) p.set("bizTypes", bizTypesKey);
     if (deviceType !== "all") p.set("deviceType", deviceType);
+    if (agreementType !== "all") p.set("agreementType", agreementType);
     fetch(`/api/analytics-originations?${p.toString()}`)
       .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
       .then((d: { rows: OriginationsDrilldownRow[] }) => {
@@ -470,7 +475,7 @@ export default function AnalyticsPage() {
         setOrigDrilldownLoading(false);
       })
       .catch((err: Error) => { setOrigDrilldownError(err.message || "Failed to load"); setOrigDrilldownLoading(false); });
-  }, [date1, book, funder, bizTypesKey, deviceType]);
+  }, [date1, book, funder, bizTypesKey, deviceType, agreementType]);
 
   const ineligHeight = useMemo(() => {
     const count = snap1?.ineligibleReasons.length ?? 6;
@@ -625,6 +630,22 @@ export default function AnalyticsPage() {
             <option value="Home & Beauty">Home &amp; Beauty</option>
             <option value="TV">TV</option>
             <option value="Monitor">Monitor</option>
+          </select>
+        </div>
+
+        {/* Agreement Type filter */}
+        <div>
+          <label className="block text-xs font-medium text-slate-300 mb-1">Agreement Type</label>
+          <select
+            value={agreementType}
+            onChange={(e) => setAgreementType(e.target.value)}
+            className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500"
+          >
+            <option value="all">All</option>
+            <option value="First order">First Order</option>
+            <option value="Additional order">Additional Order</option>
+            <option value="Upgrade order">Upgrade Order</option>
+            <option value="Renewal order">Renewal Order</option>
           </select>
         </div>
 

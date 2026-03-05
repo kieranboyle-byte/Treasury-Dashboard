@@ -27,8 +27,9 @@ export async function GET(request: NextRequest) {
     ? bizTypesRaw.split(",").filter((t) => ALL_BIZ_TYPES.has(t))
     : undefined;
   const effectiveBizTypes = bizTypes && bizTypes.length < 3 && bizTypes.length > 0 ? bizTypes : undefined;
-  const deviceType   = request.nextUrl.searchParams.get("deviceType") || undefined;
-  const manufacturer = request.nextUrl.searchParams.get("manufacturer") || undefined;
+  const deviceType    = request.nextUrl.searchParams.get("deviceType") || undefined;
+  const manufacturer  = request.nextUrl.searchParams.get("manufacturer") || undefined;
+  const agreementType = request.nextUrl.searchParams.get("agreementType") || undefined;
 
   if (!date || !DATE_RE.test(date)) {
     return NextResponse.json({ error: "Invalid or missing date (YYYY-MM-DD)" }, { status: 400 });
@@ -49,18 +50,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Invalid format (csv|json)" }, { status: 400 });
   }
 
-  const safeBand         = band         ? band.slice(0, 64)         : undefined;
-  const safeFunder       = funder       ? funder.slice(0, 64)       : undefined;
-  const safeDeviceType   = deviceType   ? deviceType.slice(0, 32)   : undefined;
-  const safeManufacturer = manufacturer ? manufacturer.slice(0, 64) : undefined;
+  const safeBand          = band          ? band.slice(0, 64)          : undefined;
+  const safeFunder        = funder        ? funder.slice(0, 64)        : undefined;
+  const safeDeviceType    = deviceType    ? deviceType.slice(0, 32)    : undefined;
+  const safeManufacturer  = manufacturer  ? manufacturer.slice(0, 64)  : undefined;
+  const safeAgreementType = agreementType ? agreementType.slice(0, 32) : undefined;
 
   const narrow = format === "json";
-  const cacheKey = `analytics-ppr:${date}:${population}:${book}${chart ? `:${chart}` : ""}${safeBand ? `:${safeBand}` : ""}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${narrow ? "narrow" : "full"}`;
+  const cacheKey = `analytics-ppr:${date}:${population}:${book}${chart ? `:${chart}` : ""}${safeBand ? `:${safeBand}` : ""}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${safeAgreementType ?? ""}:${narrow ? "narrow" : "full"}`;
 
   try {
     const cached = getCached<Record<string, unknown>[]>(cacheKey);
     const rows = cached ?? await withRetry(() =>
-      getAnalyticsPPRExport(date, population, chart, safeBand, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, narrow)
+      getAnalyticsPPRExport(date, population, chart, safeBand, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, narrow, safeAgreementType)
     );
     if (!cached) setCache(cacheKey, rows, 30 * 60 * 1000);
 

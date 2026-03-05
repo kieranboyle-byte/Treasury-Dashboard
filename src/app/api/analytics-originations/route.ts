@@ -21,8 +21,9 @@ export async function GET(request: NextRequest) {
     ? bizTypesRaw.split(",").filter((t) => ALL_BIZ_TYPES.has(t))
     : undefined;
   const effectiveBizTypes = bizTypes && bizTypes.length < 3 && bizTypes.length > 0 ? bizTypes : undefined;
-  const deviceType   = request.nextUrl.searchParams.get("deviceType") || undefined;
-  const manufacturer = request.nextUrl.searchParams.get("manufacturer") || undefined;
+  const deviceType    = request.nextUrl.searchParams.get("deviceType") || undefined;
+  const manufacturer  = request.nextUrl.searchParams.get("manufacturer") || undefined;
+  const agreementType = request.nextUrl.searchParams.get("agreementType") || undefined;
 
   if (!date || !DATE_RE.test(date)) {
     return NextResponse.json({ error: "Missing or invalid date (YYYY-MM-DD)" }, { status: 400 });
@@ -35,9 +36,10 @@ export async function GET(request: NextRequest) {
   }
 
   const book = bookRaw as "all" | "ar" | "assetco" | "retained";
-  const safeFunder       = funder       ? funder.slice(0, 64)       : undefined;
-  const safeDeviceType   = deviceType   ? deviceType.slice(0, 32)   : undefined;
-  const safeManufacturer = manufacturer ? manufacturer.slice(0, 64) : undefined;
+  const safeFunder        = funder        ? funder.slice(0, 64)        : undefined;
+  const safeDeviceType    = deviceType    ? deviceType.slice(0, 32)    : undefined;
+  const safeManufacturer  = manufacturer  ? manufacturer.slice(0, 64)  : undefined;
+  const safeAgreementType = agreementType ? agreementType.slice(0, 32) : undefined;
 
   // Drilldown mode: agreementDate present
   if (agreementDate) {
@@ -45,11 +47,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Invalid agreementDate" }, { status: 400 });
     }
     const narrow = format !== "csv";
-    const cacheKey = `orig-drilldown:${date}:${agreementDate}:${eligibility}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${narrow ? "narrow" : "full"}`;
+    const cacheKey = `orig-drilldown:${date}:${agreementDate}:${eligibility}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${safeAgreementType ?? ""}:${narrow ? "narrow" : "full"}`;
     try {
       const cached = getCached<Record<string, unknown>[]>(cacheKey);
       const rows = cached ?? await withRetry(() =>
-        queryOriginationsDrilldown(date, agreementDate, eligibility as "eligible" | "ineligible" | "all", book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, narrow)
+        queryOriginationsDrilldown(date, agreementDate, eligibility as "eligible" | "ineligible" | "all", book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, narrow, safeAgreementType)
       );
       if (!cached) setCache(cacheKey, rows, 30 * 60 * 1000);
       if (format === "csv") {
@@ -69,11 +71,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Missing or invalid rangeStart/rangeEnd (YYYY-MM-DD)" }, { status: 400 });
   }
 
-  const cacheKey = `orig-chart:${date}:${rangeStart}:${rangeEnd}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}`;
+  const cacheKey = `orig-chart:${date}:${rangeStart}:${rangeEnd}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${safeAgreementType ?? ""}`;
   try {
     const cached = getCached<import("@/types").OriginationsChartRow[]>(cacheKey);
     const rows = cached ?? await withRetry(() =>
-      queryOriginationsChart(date, rangeStart, rangeEnd, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer)
+      queryOriginationsChart(date, rangeStart, rangeEnd, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, safeAgreementType)
     );
     if (!cached) setCache(cacheKey, rows, 30 * 60 * 1000);
     return NextResponse.json({ rows }, { headers: CACHE_HEADERS });
