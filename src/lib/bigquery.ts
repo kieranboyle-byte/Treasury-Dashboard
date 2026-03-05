@@ -2130,6 +2130,23 @@ export async function queryPPRAnalytics(
   if (deviceType)   { p.deviceType = deviceType;     W += ` AND asset_category = @deviceType`; }
   if (manufacturer) { p.manufacturer = manufacturer; W += ` AND merchant_name = @manufacturer`; }
 
+  // Wbook: same filters as W but without population/fundable constraint — used for query #8
+  // (whole-book ineligibility reasons). Must reference all the same @params as p.
+  let Wbook = `_snapshot_date = @snapDate`;
+  if (book === "ar")       Wbook += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
+  if (book === "assetco")  Wbook += ` AND assetco_receivable = 1`;
+  if (book === "retained") Wbook += ` AND retained_receivable = 1`;
+  if (funder)       Wbook += ` AND current_funder_name = @funder`;
+  if (bizTypes && bizTypes.length > 0 && bizTypes.length < 3) {
+    const bparts: string[] = [];
+    if (bizTypes.includes("consumer"))  bparts.push(`for_business IS NOT TRUE`);
+    if (bizTypes.includes("sme_unreg")) bparts.push(`(for_business = TRUE AND structure_type IN ('limited_company','limited_liability_partnership'))`);
+    if (bizTypes.includes("sme_reg"))   bparts.push(`(for_business = TRUE AND structure_type NOT IN ('limited_company','limited_liability_partnership'))`);
+    if (bparts.length) Wbook += ` AND (${bparts.join(" OR ")})`;
+  }
+  if (deviceType)   Wbook += ` AND asset_category = @deviceType`;
+  if (manufacturer) Wbook += ` AND merchant_name = @manufacturer`;
+
   const [tuRows, rayloRows, arrearsRows, eligRows, ineligRows, concRows, loanRows, bookRows] =
     await Promise.all([
 
@@ -2383,7 +2400,7 @@ export async function queryPPRAnalytics(
           SUM(CASE WHEN withdrawn_receivable_flag = 0      THEN COALESCE(borrowing_base_limit_retained_receivables, 0) + COALESCE(borrowing_base_limit_assetco_receivables, 0) ELSE 0 END) AS withdrawn_bb,
           SUM(CASE WHEN qualifying_equipment_type_flag = 1 THEN COALESCE(borrowing_base_limit_retained_receivables, 0) + COALESCE(borrowing_base_limit_assetco_receivables, 0) ELSE 0 END) AS qualifying_equipment_bb
         FROM ${PPR_TABLE}
-        WHERE _snapshot_date = @snapDate
+        WHERE ${Wbook}
       `, p),
     ]);
 
