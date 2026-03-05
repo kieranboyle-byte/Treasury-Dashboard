@@ -20,10 +20,10 @@ export async function GET(request: NextRequest) {
   }
 
   const populationRaw = request.nextUrl.searchParams.get("population") ?? "all";
-  if (!["all", "eligible", "ineligible"].includes(populationRaw)) {
-    return NextResponse.json({ error: "Invalid population (all|eligible|ineligible)" }, { status: 400 });
+  if (!["all", "total", "eligible", "ineligible"].includes(populationRaw)) {
+    return NextResponse.json({ error: "Invalid population (all|total|eligible|ineligible)" }, { status: 400 });
   }
-  const population = populationRaw as "all" | "eligible" | "ineligible";
+  const population = populationRaw as "all" | "total" | "eligible" | "ineligible";
 
   const bookRaw = request.nextUrl.searchParams.get("book") ?? "all";
   if (!["all", "ar", "assetco", "retained"].includes(bookRaw)) {

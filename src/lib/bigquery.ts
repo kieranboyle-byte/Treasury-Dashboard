@@ -2103,7 +2103,7 @@ export async function queryMonthlyBridge(): Promise<{
 
 export async function queryPPRAnalytics(
   snapDate: string,
-  population: "all" | "eligible" | "ineligible" = "all",
+  population: "all" | "total" | "eligible" | "ineligible" = "all",
   book: "all" | "ar" | "assetco" | "retained" = "all",
   funder?: string,
   bizTypes?: string[],
@@ -2113,7 +2113,7 @@ export async function queryPPRAnalytics(
   // Ineligible population matches the dashboard definition: total_ineligible_balance > 0,
   // with no fundable_receivable_flag requirement (consistent with queryCovSummary).
   let W = `_snapshot_date = @snapDate`;
-  if (population !== "ineligible") W += ` AND fundable_receivable_flag = 1`;
+  if (population !== "ineligible" && population !== "total") W += ` AND fundable_receivable_flag = 1`;
   if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
   if (population === "ineligible") W += ` AND total_ineligible_balance > 0`;
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
@@ -2504,8 +2504,8 @@ export async function queryOriginationsChart(
   const rows = await runQuery<Record<string, unknown>>(`
     SELECT
       CAST(agreement_started_date AS STRING) AS date,
-      COUNTIF(eligible_receivable_flag = 1) AS eligible,
-      COUNTIF(eligible_receivable_flag = 0) AS ineligible
+      COUNTIF(ineligible_flag = 0) AS eligible,
+      COUNTIF(ineligible_flag = 1) AS ineligible
     FROM ${PPR_TABLE}
     WHERE ${W}
     GROUP BY agreement_started_date
@@ -2531,8 +2531,8 @@ export async function queryOriginationsDrilldown(
   narrow = true, // true = drilldown columns (JSON); false = SELECT * (CSV)
 ): Promise<Record<string, unknown>[]> {
   let W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1 AND agreement_started_date = @agreementDate`;
-  if (eligibility === "eligible")   W += ` AND eligible_receivable_flag = 1`;
-  if (eligibility === "ineligible") W += ` AND eligible_receivable_flag = 0`;
+  if (eligibility === "eligible")   W += ` AND ineligible_flag = 0`;
+  if (eligibility === "ineligible") W += ` AND ineligible_flag = 1`;
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
   if (book === "assetco")  W += ` AND assetco_receivable = 1`;
   if (book === "retained") W += ` AND retained_receivable = 1`;
@@ -2704,7 +2704,7 @@ export async function queryAnalyticsPPRExport(
   let W = `_snapshot_date = @date`;
   // inelig_reason chart counts from the whole book (no fundable filter), so skip population filters
   if (chart !== "inelig_reason") {
-    if (population !== "ineligible") W += ` AND fundable_receivable_flag = 1`;
+    if (population !== "ineligible" && population !== "total") W += ` AND fundable_receivable_flag = 1`;
     if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
     if (population === "ineligible") W += ` AND total_ineligible_balance > 0`;
   }

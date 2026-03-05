@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
   if (isNaN(new Date(date + "T00:00:00").getTime())) {
     return NextResponse.json({ error: "Invalid calendar date" }, { status: 400 });
   }
-  if (!["all", "eligible", "ineligible"].includes(population)) {
+  if (!["all", "total", "eligible", "ineligible"].includes(population)) {
     return NextResponse.json({ error: "Invalid population" }, { status: 400 });
   }
   if (!["all", "ar", "assetco", "retained"].includes(book)) {
