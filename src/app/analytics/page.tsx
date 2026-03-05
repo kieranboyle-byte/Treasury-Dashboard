@@ -562,9 +562,9 @@ export default function AnalyticsPage() {
             className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500"
           >
             <option value="all">All</option>
-            <option value="Quilam">Quilam</option>
-            <option value="Honeybear">Honeybear</option>
-            <option value="Own Book">Own Book</option>
+            <option value="RGL - Quilam">Quilam</option>
+            <option value="Honey Bear Ltd">Honeybear</option>
+            <option value="RGL - Own Book">Own Book</option>
             <option value="Perch">Perch</option>
           </select>
         </div>
