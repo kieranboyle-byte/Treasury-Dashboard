@@ -2485,11 +2485,11 @@ export async function queryOriginationsChart(
   deviceType?: string,
   manufacturer?: string,
 ): Promise<import("@/types").OriginationsChartRow[]> {
-  let W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1 AND agreement_started_date IS NOT NULL AND agreement_started_date BETWEEN @rangeStart AND @rangeEnd`;
+  let W = `_snapshot_date = agreement_started_date AND fundable_receivable_flag = 1 AND agreement_started_date IS NOT NULL AND agreement_started_date BETWEEN @rangeStart AND @rangeEnd`;
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
   if (book === "assetco")  W += ` AND assetco_receivable = 1`;
   if (book === "retained") W += ` AND retained_receivable = 1`;
-  const p: Record<string, unknown> = { snapDate, rangeStart, rangeEnd };
+  const p: Record<string, unknown> = { rangeStart, rangeEnd };
   if (funder) { p.funder = funder; W += ` AND current_funder_name = @funder`; }
   if (bizTypes && bizTypes.length > 0 && bizTypes.length < 3) {
     const parts: string[] = [];
@@ -2530,13 +2530,13 @@ export async function queryOriginationsDrilldown(
   manufacturer?: string,
   narrow = true, // true = drilldown columns (JSON); false = SELECT * (CSV)
 ): Promise<Record<string, unknown>[]> {
-  let W = `_snapshot_date = @snapDate AND fundable_receivable_flag = 1 AND agreement_started_date = @agreementDate`;
+  let W = `_snapshot_date = @agreementDate AND fundable_receivable_flag = 1 AND agreement_started_date = @agreementDate`;
   if (eligibility === "eligible")   W += ` AND ineligible_flag = 0`;
   if (eligibility === "ineligible") W += ` AND ineligible_flag = 1`;
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
   if (book === "assetco")  W += ` AND assetco_receivable = 1`;
   if (book === "retained") W += ` AND retained_receivable = 1`;
-  const p: Record<string, unknown> = { snapDate, agreementDate };
+  const p: Record<string, unknown> = { agreementDate };
   if (funder) { p.funder = funder; W += ` AND current_funder_name = @funder`; }
   if (bizTypes && bizTypes.length > 0 && bizTypes.length < 3) {
     const parts: string[] = [];
