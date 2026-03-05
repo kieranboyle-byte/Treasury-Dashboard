@@ -2110,13 +2110,11 @@ export async function queryPPRAnalytics(
   deviceType?: string,
   manufacturer?: string,
 ): Promise<import("@/types").PPRAnalyticsSnapshot> {
-  // Ineligible population matches the dashboard definition: total_ineligible_balance > 0,
-  // with no fundable_receivable_flag requirement (consistent with queryCovSummary).
   let W = `_snapshot_date = @snapDate`;
   if (population !== "ineligible" && population !== "total") W += ` AND fundable_receivable_flag = 1`;
   if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
   if (population === "exception")  W += ` AND exception_receivable_flag = 1`;
-  if (population === "ineligible") W += ` AND total_ineligible_balance > 0`;
+  if (population === "ineligible") W += ` AND ineligible_flag = 1`;
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
   if (book === "assetco")  W += ` AND assetco_receivable = 1`;
   if (book === "retained") W += ` AND retained_receivable = 1`;
@@ -2486,7 +2484,7 @@ export async function queryOriginationsChart(
   deviceType?: string,
   manufacturer?: string,
 ): Promise<import("@/types").OriginationsChartRow[]> {
-  let W = `_snapshot_date = agreement_started_date AND fundable_receivable_flag = 1 AND agreement_started_date IS NOT NULL AND agreement_started_date BETWEEN @rangeStart AND @rangeEnd`;
+  let W = `CAST(_snapshot_date AS DATE) = DATE_ADD(CAST(agreement_started_date AS DATE), INTERVAL 1 DAY) AND fundable_receivable_flag = 1 AND agreement_started_date IS NOT NULL AND CAST(agreement_started_date AS DATE) BETWEEN @rangeStart AND @rangeEnd`;
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
   if (book === "assetco")  W += ` AND assetco_receivable = 1`;
   if (book === "retained") W += ` AND retained_receivable = 1`;
@@ -2531,7 +2529,7 @@ export async function queryOriginationsDrilldown(
   manufacturer?: string,
   narrow = true, // true = drilldown columns (JSON); false = SELECT * (CSV)
 ): Promise<Record<string, unknown>[]> {
-  let W = `_snapshot_date = @agreementDate AND fundable_receivable_flag = 1 AND agreement_started_date = @agreementDate`;
+  let W = `CAST(_snapshot_date AS DATE) = DATE_ADD(@agreementDate, INTERVAL 1 DAY) AND fundable_receivable_flag = 1 AND CAST(agreement_started_date AS DATE) = @agreementDate`;
   if (eligibility === "eligible")   W += ` AND ineligible_flag = 0`;
   if (eligibility === "ineligible") W += ` AND ineligible_flag = 1`;
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
@@ -2708,7 +2706,7 @@ export async function queryAnalyticsPPRExport(
     if (population !== "ineligible" && population !== "total") W += ` AND fundable_receivable_flag = 1`;
     if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
     if (population === "exception")  W += ` AND exception_receivable_flag = 1`;
-    if (population === "ineligible") W += ` AND total_ineligible_balance > 0`;
+    if (population === "ineligible") W += ` AND ineligible_flag = 1`;
   }
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
   if (book === "assetco")  W += ` AND assetco_receivable = 1`;
