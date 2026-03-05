@@ -292,7 +292,7 @@ export default function AnalyticsPage() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [hasRun, setHasRun] = useState(false);
   const [viewMode, setViewMode] = useState<"count" | "pct" | "rv" | "bb">("count");
-  const [population, setPopulation] = useState<"all" | "total" | "eligible" | "ineligible">("all");
+  const [population, setPopulation] = useState<"all" | "total" | "eligible" | "exception" | "ineligible">("all");
   const [book, setBook] = useState<"all" | "ar" | "assetco" | "retained">("all");
   const [funder, setFunder] = useState("all");
   // bizTypes: set of "consumer"|"sme_unreg"|"sme_reg" — all selected = no filter
@@ -542,13 +542,14 @@ export default function AnalyticsPage() {
           <label className="block text-xs font-medium text-slate-300 mb-1">Population</label>
           <select
             value={population}
-            onChange={(e) => setPopulation(e.target.value as "all" | "total" | "eligible" | "ineligible")}
+            onChange={(e) => setPopulation(e.target.value as "all" | "total" | "eligible" | "exception" | "ineligible")}
             className="bg-slate-800 border border-slate-600 text-slate-100 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-slate-500"
           >
             <option value="total">All</option>
-            <option value="all">All Fundable</option>
-            <option value="eligible">Eligible Only</option>
-            <option value="ineligible">Ineligible Only</option>
+            <option value="all">Fundable</option>
+            <option value="eligible">Eligible</option>
+            <option value="exception">Exception</option>
+            <option value="ineligible">Ineligible</option>
           </select>
         </div>
 

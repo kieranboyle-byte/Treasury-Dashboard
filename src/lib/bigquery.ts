@@ -2103,7 +2103,7 @@ export async function queryMonthlyBridge(): Promise<{
 
 export async function queryPPRAnalytics(
   snapDate: string,
-  population: "all" | "total" | "eligible" | "ineligible" = "all",
+  population: "all" | "total" | "eligible" | "exception" | "ineligible" = "all",
   book: "all" | "ar" | "assetco" | "retained" = "all",
   funder?: string,
   bizTypes?: string[],
@@ -2115,6 +2115,7 @@ export async function queryPPRAnalytics(
   let W = `_snapshot_date = @snapDate`;
   if (population !== "ineligible" && population !== "total") W += ` AND fundable_receivable_flag = 1`;
   if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
+  if (population === "exception")  W += ` AND exception_receivable_flag = 1`;
   if (population === "ineligible") W += ` AND total_ineligible_balance > 0`;
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
   if (book === "assetco")  W += ` AND assetco_receivable = 1`;
@@ -2706,6 +2707,7 @@ export async function queryAnalyticsPPRExport(
   if (chart !== "inelig_reason") {
     if (population !== "ineligible" && population !== "total") W += ` AND fundable_receivable_flag = 1`;
     if (population === "eligible")   W += ` AND eligible_receivable_flag = 1`;
+    if (population === "exception")  W += ` AND exception_receivable_flag = 1`;
     if (population === "ineligible") W += ` AND total_ineligible_balance > 0`;
   }
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
