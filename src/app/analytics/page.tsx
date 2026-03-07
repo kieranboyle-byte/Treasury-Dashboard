@@ -281,6 +281,7 @@ function PieSplit({
   const chartData = sorted.length > 8
     ? [...sorted.slice(0, 8), { name: "Other", value: sorted.slice(8).reduce((s, d) => s + d.value, 0) }]
     : sorted;
+  const total = chartData.reduce((s, d) => s + d.value, 0);
 
   return (
     <ResponsiveContainer width="100%" height={240}>
@@ -297,11 +298,10 @@ function PieSplit({
           ))}
         </Pie>
         <Tooltip
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          formatter={(v: number | undefined, _name: unknown, item: any) => {
+          formatter={(v: number | undefined) => {
             if (v == null) return "";
             const val = valueKey === "count" ? v.toLocaleString() : `£${(v / 1_000_000).toFixed(1)}m`;
-            const pct = item?.payload?.percent != null ? ` (${(item.payload.percent * 100).toFixed(1)}%)` : "";
+            const pct = total > 0 ? ` (${((v / total) * 100).toFixed(1)}%)` : "";
             return `${val}${pct}`;
           }}
           contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "6px", fontSize: "12px" }}
