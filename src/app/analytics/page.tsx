@@ -297,8 +297,13 @@ function PieSplit({
           ))}
         </Pie>
         <Tooltip
-          formatter={(v: number | undefined) =>
-            v == null ? "" : valueKey === "count" ? v.toLocaleString() : `£${(v / 1_000_000).toFixed(1)}m`}
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          formatter={(v: number | undefined, _name: unknown, item: any) => {
+            if (v == null) return "";
+            const val = valueKey === "count" ? v.toLocaleString() : `£${(v / 1_000_000).toFixed(1)}m`;
+            const pct = item?.payload?.percent != null ? ` (${(item.payload.percent * 100).toFixed(1)}%)` : "";
+            return `${val}${pct}`;
+          }}
           contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "6px", fontSize: "12px" }}
           labelStyle={{ color: "#e2e8f0" }}
           itemStyle={{ color: "#cbd5e1" }}
