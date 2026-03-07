@@ -934,18 +934,6 @@ export default function AnalyticsPage() {
               SECTION 3: Concentration
           ════════════════════════════════════════════════════════ */}
           <SectionHeader title="Concentration" />
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <ChartCard title="Asset Category" onExportPPR={exportFullPPR(snap1.snapDate)}>
-              <DistChart
-                bands1={snap1.assetCategories}
-                bands2={snap2?.assetCategories}
-                label1={label1} label2={label2}
-                pctTotal1={opbTotal1} pctTotal2={opbTotal2} pctValueKey={pctValueKey} valueKey={bbValueKey}
-                height={220}
-                onBarClick={openDrilldown("asset_category")}
-              />
-            </ChartCard>
-          </div>
           <ChartCard title="Manufacturer Concentration" onExportPPR={exportFullPPR(snap1.snapDate)}>
             <DistChart
               bands1={snap1.manufacturers}
