@@ -301,6 +301,7 @@ function PieSplit({
             v == null ? "" : valueKey === "count" ? v.toLocaleString() : `£${(v / 1_000_000).toFixed(1)}m`}
           contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "6px", fontSize: "12px" }}
           labelStyle={{ color: "#e2e8f0" }}
+          itemStyle={{ color: "#cbd5e1" }}
         />
         <Legend
           iconType="circle"
@@ -348,7 +349,7 @@ export default function AnalyticsPage() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [hasRun, setHasRun] = useState(false);
   const [viewMode, setViewMode] = useState<"count" | "pct" | "rv" | "bb">("count");
-  const [population, setPopulation] = useState<"all" | "total" | "eligible" | "exception" | "ineligible">("all");
+  const [population, setPopulation] = useState<"all" | "total" | "eligible" | "exception" | "ineligible">("total");
   const [book, setBook] = useState<"all" | "ar" | "assetco" | "retained">("all");
   const [funder, setFunder] = useState("all");
   // bizTypes: set of "consumer"|"sme_unreg"|"sme_reg" — all selected = no filter
