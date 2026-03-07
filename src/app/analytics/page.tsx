@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
-  ResponsiveContainer, Cell, Legend,
+  ResponsiveContainer, Cell, Legend, PieChart, Pie,
 } from "recharts";
 import { PPRAnalyticsResponse, PPRAnalyticsSnapshot, PPRBand, AnalyticsDrilldownRow, OriginationsChartRow, OriginationsDrilldownRow } from "@/types";
 import { formatCurrencyCompact, formatPercent, formatDisplayDate } from "@/lib/formatters";
@@ -14,6 +14,11 @@ import AnalyticsDrilldownModal from "@/components/AnalyticsDrilldownModal";
 import { useEntity } from "@/contexts/EntityContext";
 
 // ── Palette ───────────────────────────────────────────────────────────────────
+
+const PIE_COLORS = [
+  "#60a5fa","#34d399","#f87171","#fbbf24","#a78bfa",
+  "#fb923c","#38bdf8","#4ade80","#f472b6","#94a3b8",
+];
 
 const C1 = "#60a5fa"; // blue-400  — Date 1
 const C2 = "#34d399"; // emerald-400 — Date 2
@@ -256,6 +261,57 @@ function eligColor(band: string): string {
   return band === "Eligible" ? C_GREEN : C_RED;
 }
 
+// ── Pie chart for single-date split (product / OEM) ──────────────────────────
+
+function PieSplit({
+  data, valueKey = "count",
+}: {
+  data: PPRBand[];
+  valueKey: "count" | "balance" | "rv" | "bb";
+}) {
+  const raw = data.map((b) => ({
+    name: b.band,
+    value: valueKey === "count" ? b.count
+         : valueKey === "balance" ? b.balance
+         : valueKey === "rv" ? (b.rv ?? 0)
+         : (b.bb ?? 0),
+  })).filter((d) => d.value > 0);
+
+  const sorted = [...raw].sort((a, b) => b.value - a.value);
+  const chartData = sorted.length > 8
+    ? [...sorted.slice(0, 8), { name: "Other", value: sorted.slice(8).reduce((s, d) => s + d.value, 0) }]
+    : sorted;
+
+  return (
+    <ResponsiveContainer width="100%" height={240}>
+      <PieChart>
+        <Pie
+          data={chartData}
+          cx="50%" cy="50%"
+          innerRadius={55} outerRadius={90}
+          dataKey="value"
+          paddingAngle={2}
+        >
+          {chartData.map((_, i) => (
+            <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />
+          ))}
+        </Pie>
+        <Tooltip
+          formatter={(v: number | undefined) =>
+            v == null ? "" : valueKey === "count" ? v.toLocaleString() : `£${(v / 1_000_000).toFixed(1)}m`}
+          contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "6px", fontSize: "12px" }}
+          labelStyle={{ color: "#e2e8f0" }}
+        />
+        <Legend
+          iconType="circle"
+          iconSize={8}
+          wrapperStyle={{ fontSize: "11px", color: "#94a3b8" }}
+        />
+      </PieChart>
+    </ResponsiveContainer>
+  );
+}
+
 // ── KPI row for a snapshot ────────────────────────────────────────────────────
 
 function SnapshotKPIs({ snap, label, viewMode }: { snap: PPRAnalyticsSnapshot; label: string; viewMode: string }) {
@@ -407,6 +463,7 @@ export default function AnalyticsPage() {
   const opbBookTotal1 = isPct ? snap1?.bookTotalBalance : isRv ? snap1?.bookTotalRv : undefined;
   const opbBookTotal2 = isPct ? snap2?.bookTotalBalance : isRv ? snap2?.bookTotalRv : undefined;
   const bbValueKey: "count" | "balance" | "bb" = isBb ? "bb" : "count";
+  const pieValueKey: "count" | "balance" | "rv" | "bb" = isBb ? "bb" : isRv ? "rv" : isPct ? "balance" : "count";
 
   // Dynamic manufacturer list populated from results
   const manufacturerOptions = useMemo(() => snap1?.manufacturers.map((m) => m.band).filter(Boolean).sort() ?? [], [snap1]);
@@ -802,28 +859,6 @@ export default function AnalyticsPage() {
                 onBarClick={openDrilldown("raylo_score")}
               />
             </ChartCard>
-            {viewMode === "count" && <>
-              <ChartCard title="TransUnion Score (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-                <DistChart
-                  bands1={snap1.tuScoreBands}
-                  bands2={snap2?.tuScoreBands}
-                  label1={label1} label2={label2}
-                  valueKey="balance"
-                  height={220}
-                  onBarClick={openDrilldown("tu_score")}
-                />
-              </ChartCard>
-              <ChartCard title="Raylo Score (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-                <DistChart
-                  bands1={snap1.rayloScoreBands}
-                  bands2={snap2?.rayloScoreBands}
-                  label1={label1} label2={label2}
-                  valueKey="balance"
-                  height={220}
-                  onBarClick={openDrilldown("raylo_score")}
-                />
-              </ChartCard>
-            </>}
           </div>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <ChartCard title="Arrears Buckets" onExportPPR={exportFullPPR(snap1.snapDate)}>
@@ -837,19 +872,6 @@ export default function AnalyticsPage() {
                 onBarClick={openDrilldown("arrears")}
               />
             </ChartCard>
-            {viewMode === "count" && (
-              <ChartCard title="Arrears (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-                <DistChart
-                  bands1={snap1.arrearsBuckets}
-                  bands2={snap2?.arrearsBuckets}
-                  label1={label1} label2={label2}
-                  colorFn={!snap2 ? arrearsColor : undefined}
-                  valueKey="balance"
-                  height={220}
-                  onBarClick={openDrilldown("arrears")}
-                />
-              </ChartCard>
-            )}
           </div>
 
           {/* ════════════════════════════════════════════════════════
@@ -888,39 +910,6 @@ export default function AnalyticsPage() {
                 onBarClick={openDrilldown("business")}
               />
             </ChartCard>
-            {viewMode === "count" && <>
-              <ChartCard title="Eligible vs Ineligible (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-                <DistChart
-                  bands1={snap1.eligibilitySplit}
-                  bands2={snap2?.eligibilitySplit}
-                  label1={label1} label2={label2}
-                  colorFn={!snap2 ? eligColor : undefined}
-                  valueKey="balance"
-                  height={220}
-                  onBarClick={openDrilldown("eligibility")}
-                />
-              </ChartCard>
-              <ChartCard title="Consumer vs SME (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-                <DistChart
-                  bands1={snap1.businessSplit}
-                  bands2={snap2?.businessSplit}
-                  label1={label1} label2={label2}
-                  valueKey="balance"
-                  height={220}
-                  onBarClick={openDrilldown("business")}
-                />
-              </ChartCard>
-              <ChartCard title="SME – Structure (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-                <DistChart
-                  bands1={snap1.businessSplit.filter((b) => b.band.startsWith("SME"))}
-                  bands2={snap2?.businessSplit.filter((b) => b.band.startsWith("SME"))}
-                  label1={label1} label2={label2}
-                  valueKey="balance"
-                  height={220}
-                  onBarClick={openDrilldown("business")}
-                />
-              </ChartCard>
-            </>}
           </div>
           <ChartCard title={isPct ? "Ineligibility Reasons (% of Book OPB)" : isRv ? "Ineligibility Reasons (% of Book RV)" : "Ineligibility Reasons (Agreement Count)"} onExportPPR={exportFullPPR(snap1.snapDate)}>
             <DistChart
@@ -934,20 +923,6 @@ export default function AnalyticsPage() {
               onBarClick={openDrilldown("inelig_reason")}
             />
           </ChartCard>
-          {viewMode === "count" && (
-            <ChartCard title="Ineligibility Reasons (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-              <DistChart
-                bands1={snap1.ineligibleReasons}
-                bands2={snap2?.ineligibleReasons}
-                label1={label1} label2={label2}
-                layout="vertical"
-                height={ineligHeight}
-                colorFn={!snap2 ? () => C_AMBER : undefined}
-                valueKey="balance"
-                onBarClick={openDrilldown("inelig_reason")}
-              />
-            </ChartCard>
-          )}
 
           {/* ════════════════════════════════════════════════════════
               SECTION 3: Concentration
@@ -964,18 +939,6 @@ export default function AnalyticsPage() {
                 onBarClick={openDrilldown("asset_category")}
               />
             </ChartCard>
-            {viewMode === "count" && (
-              <ChartCard title="Asset Category (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-                <DistChart
-                  bands1={snap1.assetCategories}
-                  bands2={snap2?.assetCategories}
-                  label1={label1} label2={label2}
-                  valueKey="balance"
-                  height={220}
-                  onBarClick={openDrilldown("asset_category")}
-                />
-              </ChartCard>
-            )}
           </div>
           <ChartCard title="Manufacturer Concentration" onExportPPR={exportFullPPR(snap1.snapDate)}>
             <DistChart
@@ -988,19 +951,14 @@ export default function AnalyticsPage() {
               onBarClick={openDrilldown("manufacturer")}
             />
           </ChartCard>
-          {viewMode === "count" && (
-            <ChartCard title="Manufacturer (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-              <DistChart
-                bands1={snap1.manufacturers}
-                bands2={snap2?.manufacturers}
-                label1={label1} label2={label2}
-                layout="vertical"
-                height={mfrHeight}
-                valueKey="balance"
-                onBarClick={openDrilldown("manufacturer")}
-              />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <ChartCard title="Product Split">
+              <PieSplit data={snap1.assetCategories} valueKey={pieValueKey} />
             </ChartCard>
-          )}
+            <ChartCard title="OEM Split">
+              <PieSplit data={snap1.manufacturers} valueKey={pieValueKey} />
+            </ChartCard>
+          </div>
 
           {/* ════════════════════════════════════════════════════════
               SECTION 4: Loan Characteristics
@@ -1027,28 +985,6 @@ export default function AnalyticsPage() {
                 onBarClick={openDrilldown("seasoning")}
               />
             </ChartCard>
-            {viewMode === "count" && <>
-              <ChartCard title="Original Term (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-                <DistChart
-                  bands1={snap1.termDistribution}
-                  bands2={snap2?.termDistribution}
-                  label1={label1} label2={label2}
-                  valueKey="balance"
-                  height={220}
-                  onBarClick={openDrilldown("term")}
-                />
-              </ChartCard>
-              <ChartCard title="Seasoning (OPB)" onExportPPR={exportFullPPR(snap1.snapDate)}>
-                <DistChart
-                  bands1={snap1.seasoningBuckets}
-                  bands2={snap2?.seasoningBuckets}
-                  label1={label1} label2={label2}
-                  valueKey="balance"
-                  height={220}
-                  onBarClick={openDrilldown("seasoning")}
-                />
-              </ChartCard>
-            </>}
           </div>
         </>
       )}
