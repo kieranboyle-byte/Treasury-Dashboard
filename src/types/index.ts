@@ -457,6 +457,12 @@ export interface AnalyticsDrilldownRow {
 
 // ─── Originations Chart ───────────────────────────────────────────────────────
 
+export interface OriginationsMonthlyRow {
+  month: string;           // "2026-01"
+  agreement_type: string;
+  count: number;
+}
+
 export interface OriginationsChartRow {
   date: string;        // YYYY-MM-DD
   eligible: number;

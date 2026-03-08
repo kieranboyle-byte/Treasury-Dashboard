@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import { DataQualityRow } from "@/types";
+import { useState, useMemo, useEffect } from "react";
+import { DataQualityRow, OriginationsDrilldownRow } from "@/types";
 import {
   DASHBOARD_COLUMNS,
   getCategoryForColumn,
@@ -10,12 +10,16 @@ import {
   getBadgeSeverity,
   BADGE_STYLES,
 } from "@/lib/data-quality";
+import {
+  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+} from "recharts";
 import DataQualityChart from "@/components/DataQualityChart";
 import ComingSoon from "@/components/ComingSoon";
 import ErrorBanner from "@/components/ErrorBanner";
 import { Spinner } from "@/components/Spinner";
 import { useEntity } from "@/contexts/EntityContext";
 import { useFetch } from "@/hooks/useFetch";
+import { formatCurrencyCompact } from "@/lib/formatters";
 
 type DateRange = 30 | 60 | 90;
 type ActiveTab = "dashboard" | "all";
@@ -30,6 +34,26 @@ export default function DataQualityPage() {
   const { data, isLoading, error, refetch } = useFetch<DataQualityRow[]>(
     `/api/data-quality?days=${dateRange}`
   );
+
+  const { data: ineligOrigData } = useFetch<{ rows: { date: string; count: number }[] }>(
+    `/api/ineligible-originations?days=${dateRange}`
+  );
+
+  const [drillDate, setDrillDate] = useState<string | null>(null);
+  const [drillRows, setDrillRows] = useState<OriginationsDrilldownRow[]>([]);
+  const [drillLoading, setDrillLoading] = useState(false);
+  const [drillError, setDrillError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!drillDate) return;
+    setDrillLoading(true);
+    setDrillError(null);
+    setDrillRows([]);
+    fetch(`/api/ineligible-originations?agreementDate=${drillDate}`)
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then((d: { rows: OriginationsDrilldownRow[] }) => { setDrillRows(d.rows ?? []); setDrillLoading(false); })
+      .catch((err: Error) => { setDrillError(err.message || "Failed to load"); setDrillLoading(false); });
+  }, [drillDate]);
 
   // Discover ALL test columns from the data
   const allTestColumns = useMemo(() => {
@@ -158,6 +182,130 @@ export default function DataQualityPage() {
                 : undefined
             }
           />
+        </div>
+      )}
+
+      {/* ── Daily Ineligible Originations ── */}
+      {ineligOrigData !== undefined && (
+        <div className="bg-slate-900 rounded-lg border border-slate-700 p-4">
+          <h2 className="text-sm font-semibold text-slate-300 uppercase tracking-widest mb-3">
+            Daily Ineligible Originations
+          </h2>
+          {(!ineligOrigData?.rows || ineligOrigData.rows.length === 0) ? (
+            <div className="flex items-center justify-center h-16 text-slate-500 text-sm">
+              No ineligible originations in this period ✓
+            </div>
+          ) : (
+          <>
+          <p className="text-xs text-slate-500 mb-3">Click a point to view individual agreements</p>
+          <ResponsiveContainer width="100%" height={200}>
+            <LineChart data={ineligOrigData.rows} margin={{ top: 4, right: 8, left: 0, bottom: 40 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
+              <XAxis
+                dataKey="date"
+                tick={{ fill: "#94a3b8", fontSize: 11 }}
+                angle={-45}
+                textAnchor="end"
+                interval="preserveStartEnd"
+                tickFormatter={(v: string) => {
+                  const d = new Date(v + "T00:00:00");
+                  return `${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })}`;
+                }}
+              />
+              <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} width={36} allowDecimals={false} />
+              <Tooltip
+                contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: 6, fontSize: 12 }}
+                labelStyle={{ color: "#e2e8f0" }}
+                itemStyle={{ color: "#cbd5e1" }}
+                labelFormatter={(label: unknown) => {
+                  const d = new Date(String(label) + "T00:00:00");
+                  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+                }}
+                formatter={(v: unknown) => [String(v), "Ineligible Originations"]}
+              />
+              <Line
+                type="monotone"
+                dataKey="count"
+                stroke="#f87171"
+                strokeWidth={2}
+                dot={{ r: 3, fill: "#f87171", cursor: "pointer" }}
+                activeDot={{
+                  r: 5,
+                  fill: "#f87171",
+                  cursor: "pointer",
+                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                  onClick: (_: unknown, payload: any) => { if (payload?.payload?.date) setDrillDate(payload.payload.date); },
+                }}
+              />
+            </LineChart>
+          </ResponsiveContainer>
+          </>
+          )}
+        </div>
+      )}
+
+      {/* Drilldown modal */}
+      {drillDate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={() => setDrillDate(null)}>
+          <div className="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-full max-w-5xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-700">
+              <h2 className="text-base font-semibold text-white">
+                Ineligible Originations —{" "}
+                {(() => { const d = new Date(drillDate + "T00:00:00"); return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }); })()}
+              </h2>
+              <button onClick={() => setDrillDate(null)} className="text-slate-400 hover:text-white text-xl leading-none">✕</button>
+            </div>
+            <div className="overflow-auto flex-1">
+              {drillLoading ? (
+                <div className="flex items-center justify-center h-40"><Spinner /></div>
+              ) : drillError ? (
+                <div className="p-6 text-red-400 text-sm">{drillError}</div>
+              ) : (
+                <table className="w-full text-xs text-left">
+                  <thead className="sticky top-0 bg-slate-800 text-slate-400 uppercase tracking-wide">
+                    <tr>
+                      <th className="px-3 py-2">Agreement #</th>
+                      <th className="px-3 py-2">Started</th>
+                      <th className="px-3 py-2">Customer</th>
+                      <th className="px-3 py-2">Merchant</th>
+                      <th className="px-3 py-2">Asset Cat.</th>
+                      <th className="px-3 py-2">Type</th>
+                      <th className="px-3 py-2 text-right">OPB</th>
+                      <th className="px-3 py-2 text-right">Term</th>
+                      <th className="px-3 py-2 text-right">TU Score</th>
+                      <th className="px-3 py-2">Funder</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {drillRows.map((r) => (
+                      <tr key={r.agreement_number} className="hover:bg-slate-800/60">
+                        <td className="px-3 py-1.5 font-mono text-slate-300">{r.agreement_number}</td>
+                        <td className="px-3 py-1.5 tabular-nums text-slate-400">{r.agreement_started_date ? (() => { const d = new Date(r.agreement_started_date + "T00:00:00"); return `${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })} ${d.getFullYear()}`; })() : "—"}</td>
+                        <td className="px-3 py-1.5 text-slate-300">{r.display_name}</td>
+                        <td className="px-3 py-1.5 text-slate-400">{r.merchant_name}</td>
+                        <td className="px-3 py-1.5 text-slate-400">{r.asset_category}</td>
+                        <td className="px-3 py-1.5 text-slate-400">{r.for_business ? "Business" : "Consumer"}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-300">{formatCurrencyCompact(r.outstanding_principal_balance)}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-400">{r.loan_term_months}m</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums text-slate-400">{r.transunion_score ?? "N/A"}</td>
+                        <td className="px-3 py-1.5 text-slate-400">{r.current_funder_name}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            <div className="px-5 py-3 border-t border-slate-700 text-xs text-slate-400 flex items-center justify-between">
+              <span>{drillRows.length} agreements{drillRows.length === 500 ? " (limit 500)" : ""}</span>
+              <a
+                href={`/api/ineligible-originations?agreementDate=${drillDate}&format=csv`}
+                download
+                className="text-xs px-2 py-1 font-medium text-white bg-blue-700 rounded hover:bg-blue-600 transition-colors"
+              >
+                Download CSV
+              </a>
+            </div>
+          </div>
         </div>
       )}
 

@@ -5,7 +5,7 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Cell, Legend, PieChart, Pie,
 } from "recharts";
-import { PPRAnalyticsResponse, PPRAnalyticsSnapshot, PPRBand, AnalyticsDrilldownRow, OriginationsChartRow, OriginationsDrilldownRow } from "@/types";
+import { PPRAnalyticsResponse, PPRAnalyticsSnapshot, PPRBand, AnalyticsDrilldownRow, OriginationsMonthlyRow, OriginationsDrilldownRow } from "@/types";
 import { formatCurrencyCompact, formatPercent, formatDisplayDate } from "@/lib/formatters";
 import ErrorBanner from "@/components/ErrorBanner";
 import { Spinner } from "@/components/Spinner";
@@ -373,7 +373,7 @@ export default function AnalyticsPage() {
   const [drilldownError, setDrilldownError] = useState<string | null>(null);
 
   // Originations state
-  const [originationsData, setOriginationsData] = useState<OriginationsChartRow[]>([]);
+  const [originationsData, setOriginationsData] = useState<OriginationsMonthlyRow[]>([]);
   const [originationsLoading, setOriginationsLoading] = useState(false);
   const [origDrilldown, setOrigDrilldown] = useState<{ date: string; eligibility: "eligible" | "ineligible" | "all" } | null>(null);
   const [origDrilldownRows, setOrigDrilldownRows] = useState<OriginationsDrilldownRow[]>([]);
@@ -398,6 +398,42 @@ export default function AnalyticsPage() {
     return () => controller.abort();
   }, []);
 
+  // Originations fetch — monthly by agreement type, 12-month lookback
+  // snapshot date = agreement_started_date + 1 day, so rangeEnd = date1 - 1 day
+  const fetchOriginations = useCallback(() => {
+    if (!date1) return;
+    const subtractDay = (d: string) => {
+      const dt = new Date(d + "T00:00:00");
+      dt.setDate(dt.getDate() - 1);
+      return dt.toISOString().slice(0, 10);
+    };
+    const rangeEnd = subtractDay(date1);
+    const rangeStart = (() => {
+      if (date2) return subtractDay(date2 < date1 ? date2 : date1);
+      const d = new Date(date1 + "T00:00:00");
+      d.setFullYear(d.getFullYear() - 1);
+      return d.toISOString().slice(0, 10);
+    })();
+    setOriginationsData([]);
+    setOriginationsLoading(true);
+    const origParams = new URLSearchParams({ date: date1, rangeStart, rangeEnd, book, mode: "monthly" });
+    if (funder !== "all") origParams.set("funder", funder);
+    if (bizTypesKey && bizTypesKey.split(",").length < 3) origParams.set("bizTypes", bizTypesKey);
+    if (deviceType !== "all") origParams.set("deviceType", deviceType);
+    if (agreementType !== "all") origParams.set("agreementType", agreementType);
+    fetch(`/api/analytics-originations?${origParams.toString()}`)
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+      .then((d: { rows: OriginationsMonthlyRow[] }) => { setOriginationsData(d.rows ?? []); setOriginationsLoading(false); })
+      .catch(() => { setOriginationsLoading(false); });
+  }, [date1, date2, book, funder, bizTypesKey, deviceType, agreementType]);
+
+  // Live-update originations when filters change (only after first run)
+  useEffect(() => {
+    if (!hasRun) return;
+    fetchOriginations();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetchOriginations]);
+
   const handleRun = useCallback(() => {
     if (!date1) return;
     setIsLoading(true);
@@ -421,37 +457,9 @@ export default function AnalyticsPage() {
       .then((d: PPRAnalyticsResponse) => { setData(d); setIsLoading(false); })
       .catch((err) => { setFetchError(err.message || "Failed to load"); setIsLoading(false); });
 
-  }, [date1, date2, population, book, funder, bizTypesKey, deviceType, agreementType]);
-
-  // Originations fetch — called on first run and whenever filters change live
-  const fetchOriginations = useCallback(() => {
-    if (!date1) return;
-    const rangeEnd = date1;
-    const rangeStart = (() => {
-      if (date2) return date2 < date1 ? date2 : date1;
-      const d = new Date(date1 + "T00:00:00");
-      d.setDate(d.getDate() - 90);
-      return d.toISOString().slice(0, 10);
-    })();
-    setOriginationsData([]);
-    setOriginationsLoading(true);
-    const origParams = new URLSearchParams({ date: date1, rangeStart, rangeEnd, book });
-    if (funder !== "all") origParams.set("funder", funder);
-    if (bizTypesKey && bizTypesKey.split(",").length < 3) origParams.set("bizTypes", bizTypesKey);
-    if (deviceType !== "all") origParams.set("deviceType", deviceType);
-    if (agreementType !== "all") origParams.set("agreementType", agreementType);
-    fetch(`/api/analytics-originations?${origParams.toString()}`)
-      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
-      .then((d: { rows: OriginationsChartRow[] }) => { setOriginationsData(d.rows ?? []); setOriginationsLoading(false); })
-      .catch(() => { setOriginationsLoading(false); });
-  }, [date1, date2, book, funder, bizTypesKey, deviceType, agreementType]);
-
-  // Live-update originations when filters change (only after first run)
-  useEffect(() => {
-    if (!hasRun) return;
     fetchOriginations();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetchOriginations]);
+
+  }, [date1, date2, population, book, funder, bizTypesKey, deviceType, agreementType, fetchOriginations]);
 
   const snap1 = data?.date1;
   const snap2 = data?.date2;
@@ -470,6 +478,27 @@ export default function AnalyticsPage() {
   const opbBookTotal2 = isPct ? snap2?.bookTotalBalance : isRv ? snap2?.bookTotalRv : undefined;
   const bbValueKey: "count" | "balance" | "bb" = isBb ? "bb" : "count";
   const pieValueKey: "count" | "balance" | "rv" | "bb" = isBb ? "bb" : isRv ? "rv" : isPct ? "balance" : "count";
+
+  const ORIG_AGREEMENT_TYPES = ["First Order", "Additional Order", "Upgrade Order", "Renewal Order"];
+  const ORIG_COLORS: Record<string, string> = {
+    "First Order":      "#3b82f6",
+    "Additional Order": "#34d399",
+    "Upgrade Order":    "#f87171",
+    "Renewal Order":    "#fbbf24",
+    "Unknown":          "#94a3b8",
+  };
+  const monthlyPivoted = useMemo(() => {
+    const map = new Map<string, Record<string, unknown>>();
+    for (const row of originationsData) {
+      if (!map.has(row.month)) map.set(row.month, { month: row.month });
+      (map.get(row.month) as Record<string, unknown>)[row.agreement_type] = row.count;
+    }
+    return [...map.values()].sort((a, b) => String(a.month).localeCompare(String(b.month)));
+  }, [originationsData]);
+  const allOrigTypes = useMemo(() => {
+    const types = new Set(originationsData.map((r) => r.agreement_type));
+    return ORIG_AGREEMENT_TYPES.filter((t) => types.has(t)).concat([...types].filter((t) => !ORIG_AGREEMENT_TYPES.includes(t)));
+  }, [originationsData]);
 
   // Dynamic manufacturer list populated from results
   const manufacturerOptions = useMemo(() => snap1?.manufacturers.map((m) => m.band).filter(Boolean).sort() ?? [], [snap1]);
@@ -749,44 +778,45 @@ export default function AnalyticsPage() {
       {hasRun && (
         <>
           <SectionHeader title="Originations" />
-          <ChartCard title="Daily Originations by Start Date">
+          <ChartCard title="Monthly Originations by Agreement Type">
             {originationsLoading ? (
               <div className="flex items-center justify-center h-48"><Spinner /></div>
-            ) : originationsData.length === 0 ? (
+            ) : monthlyPivoted.length === 0 ? (
               <div className="flex items-center justify-center h-48 text-slate-500 text-sm">No originations in range</div>
             ) : (
-              <ResponsiveContainer width="100%" height={260}>
-                <BarChart data={originationsData} margin={{ top: 4, right: 8, left: 8, bottom: 40 }}>
+              <ResponsiveContainer width="100%" height={280}>
+                <BarChart data={monthlyPivoted} margin={{ top: 4, right: 8, left: 8, bottom: 20 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
                   <XAxis
-                    dataKey="date"
+                    dataKey="month"
                     tick={{ fill: "#94a3b8", fontSize: 11 }}
-                    angle={-45}
-                    textAnchor="end"
-                    interval="preserveStartEnd"
                     tickFormatter={(v: string) => {
-                      const d = new Date(v + "T00:00:00");
-                      return `${d.getDate()} ${d.toLocaleString("en-GB", { month: "short" })}`;
+                      const [year, month] = v.split("-");
+                      const d = new Date(Number(year), Number(month) - 1, 1);
+                      return d.toLocaleString("en-GB", { month: "short", year: "2-digit" });
                     }}
                   />
-                  <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} width={36} allowDecimals={false} />
+                  <YAxis tick={{ fill: "#94a3b8", fontSize: 11 }} width={42} allowDecimals={false} />
                   <Tooltip
                     contentStyle={{ background: "#1e293b", border: "1px solid #334155", borderRadius: 6, fontSize: 12 }}
                     labelStyle={{ color: "#e2e8f0" }}
                     itemStyle={{ color: "#94a3b8" }}
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    formatter={(value: any, name: any) => [value, name === "eligible" ? "Eligible" : "Ineligible"]}
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    labelFormatter={(label: any) => {
-                      const d = new Date(String(label) + "T00:00:00");
-                      return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+                    labelFormatter={(label: unknown) => {
+                      const [year, month] = String(label).split("-");
+                      const d = new Date(Number(year), Number(month) - 1, 1);
+                      return d.toLocaleString("en-GB", { month: "long", year: "numeric" });
                     }}
                   />
-                  <Legend formatter={(v) => v === "eligible" ? "Eligible" : "Ineligible"} wrapperStyle={{ fontSize: 12, color: "#94a3b8", paddingTop: 8 }} />
-                  <Bar dataKey="eligible" stackId="a" fill="#3b82f6" cursor="pointer"
-                    onClick={(_: unknown, index: number) => { const row = originationsData[index]; if (row) openOrigDrilldown(row.date, "eligible"); }} />
-                  <Bar dataKey="ineligible" stackId="a" fill="#f59e0b" cursor="pointer" radius={[3, 3, 0, 0]}
-                    onClick={(_: unknown, index: number) => { const row = originationsData[index]; if (row) openOrigDrilldown(row.date, "ineligible"); }} />
+                  <Legend wrapperStyle={{ fontSize: 12, color: "#94a3b8", paddingTop: 8 }} />
+                  {allOrigTypes.map((type, i) => (
+                    <Bar
+                      key={type}
+                      dataKey={type}
+                      stackId="a"
+                      fill={ORIG_COLORS[type] ?? PIE_COLORS[i % PIE_COLORS.length]}
+                      radius={i === allOrigTypes.length - 1 ? [3, 3, 0, 0] : undefined}
+                    />
+                  ))}
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -934,6 +964,14 @@ export default function AnalyticsPage() {
               SECTION 3: Concentration
           ════════════════════════════════════════════════════════ */}
           <SectionHeader title="Concentration" />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <ChartCard title="Product Split">
+              <PieSplit data={snap1.assetCategories} valueKey={pieValueKey} />
+            </ChartCard>
+            <ChartCard title="OEM Split">
+              <PieSplit data={snap1.manufacturers} valueKey={pieValueKey} />
+            </ChartCard>
+          </div>
           <ChartCard title="Manufacturer Concentration" onExportPPR={exportFullPPR(snap1.snapDate)}>
             <DistChart
               bands1={snap1.manufacturers}
@@ -945,14 +983,6 @@ export default function AnalyticsPage() {
               onBarClick={openDrilldown("manufacturer")}
             />
           </ChartCard>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <ChartCard title="Product Split">
-              <PieSplit data={snap1.assetCategories} valueKey={pieValueKey} />
-            </ChartCard>
-            <ChartCard title="OEM Split">
-              <PieSplit data={snap1.manufacturers} valueKey={pieValueKey} />
-            </ChartCard>
-          </div>
 
           {/* ════════════════════════════════════════════════════════
               SECTION 4: Loan Characteristics

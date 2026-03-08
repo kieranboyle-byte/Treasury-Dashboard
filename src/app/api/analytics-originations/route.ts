@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { queryOriginationsChart, queryOriginationsDrilldown } from "@/lib/bigquery";
+import { queryOriginationsChart, queryOriginationsMonthly, queryOriginationsDrilldown } from "@/lib/bigquery";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
 import { withRetry, formatApiError } from "@/lib/retry";
 import { convertToCSV } from "@/lib/csv";
@@ -9,6 +9,7 @@ const ALL_BIZ_TYPES = new Set(["consumer", "sme_unreg", "sme_reg"]);
 
 export async function GET(request: NextRequest) {
   const date       = request.nextUrl.searchParams.get("date") ?? "";
+  const mode       = request.nextUrl.searchParams.get("mode") ?? "daily";
   const rangeStart = request.nextUrl.searchParams.get("rangeStart") ?? "";
   const rangeEnd   = request.nextUrl.searchParams.get("rangeEnd") ?? "";
   const format     = request.nextUrl.searchParams.get("format") ?? "json";
@@ -69,6 +70,22 @@ export async function GET(request: NextRequest) {
   // Chart mode: rangeStart + rangeEnd required
   if (!rangeStart || !DATE_RE.test(rangeStart) || !rangeEnd || !DATE_RE.test(rangeEnd)) {
     return NextResponse.json({ error: "Missing or invalid rangeStart/rangeEnd (YYYY-MM-DD)" }, { status: 400 });
+  }
+
+  // Monthly mode
+  if (mode === "monthly") {
+    const cacheKey = `orig-monthly:${date}:${rangeStart}:${rangeEnd}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${safeAgreementType ?? ""}`;
+    try {
+      const cached = getCached<import("@/types").OriginationsMonthlyRow[]>(cacheKey);
+      const rows = cached ?? await withRetry(() =>
+        queryOriginationsMonthly(date, rangeStart, rangeEnd, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, safeAgreementType)
+      );
+      if (!cached) setCache(cacheKey, rows, 30 * 60 * 1000);
+      return NextResponse.json({ rows }, { headers: CACHE_HEADERS });
+    } catch (err) {
+      console.error(formatApiError("Failed to fetch monthly originations", { date, rangeStart, rangeEnd }, err));
+      return NextResponse.json({ error: "Failed to fetch monthly originations" }, { status: 500 });
+    }
   }
 
   const cacheKey = `orig-chart:${date}:${rangeStart}:${rangeEnd}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${safeAgreementType ?? ""}`;
