@@ -40,6 +40,13 @@ export default function DataQualityPage() {
   );
 
   const [drillDate, setDrillDate] = useState<string | null>(null);
+
+  const quilamLaunch = new Date("2026-01-31T00:00:00");
+  const daysAgoDate = new Date();
+  daysAgoDate.setDate(daysAgoDate.getDate() - dateRange);
+  const effectiveStart = daysAgoDate < quilamLaunch
+    ? "31 Jan 2026"
+    : daysAgoDate.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
   const [drillRows, setDrillRows] = useState<OriginationsDrilldownRow[]>([]);
   const [drillLoading, setDrillLoading] = useState(false);
   const [drillError, setDrillError] = useState<string | null>(null);
@@ -193,7 +200,7 @@ export default function DataQualityPage() {
           </h2>
           {(!ineligOrigData?.rows || ineligOrigData.rows.length === 0) ? (
             <div className="flex items-center justify-center h-16 text-slate-500 text-sm">
-              No ineligible originations in this period ✓
+              No ineligible originations since {effectiveStart} ✓
             </div>
           ) : (
           <>

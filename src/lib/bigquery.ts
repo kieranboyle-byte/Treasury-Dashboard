@@ -2110,6 +2110,7 @@ export async function queryPPRAnalytics(
   deviceType?: string,
   manufacturer?: string,
   agreementType?: string,
+  settled: "all" | "settled" | "non-settled" = "all",
 ): Promise<import("@/types").PPRAnalyticsSnapshot> {
   let W = `_snapshot_date = @snapDate`;
   if (population !== "ineligible" && population !== "total") W += ` AND fundable_receivable_flag = 1`;
@@ -2131,6 +2132,8 @@ export async function queryPPRAnalytics(
   if (deviceType)     { p.deviceType = deviceType;         W += ` AND asset_category = @deviceType`; }
   if (manufacturer)   { p.manufacturer = manufacturer;     W += ` AND merchant_name = @manufacturer`; }
   if (agreementType)  { p.agreementType = agreementType;   W += ` AND agreement_type = @agreementType`; }
+  if (settled === "settled")     W += ` AND settled_date IS NOT NULL`;
+  if (settled === "non-settled") W += ` AND settled_date IS NULL`;
 
   // Wbook: same filters as W but without population/fundable constraint — used for query #8
   // (whole-book ineligibility reasons). Must reference all the same @params as p.
@@ -2149,6 +2152,8 @@ export async function queryPPRAnalytics(
   if (deviceType)    Wbook += ` AND asset_category = @deviceType`;
   if (manufacturer)  Wbook += ` AND merchant_name = @manufacturer`;
   if (agreementType) Wbook += ` AND agreement_type = @agreementType`;
+  if (settled === "settled")     Wbook += ` AND settled_date IS NOT NULL`;
+  if (settled === "non-settled") Wbook += ` AND settled_date IS NULL`;
 
   const [tuRows, rayloRows, arrearsRows, eligRows, ineligRows, concRows, loanRows, bookRows] =
     await Promise.all([
@@ -2552,7 +2557,8 @@ export async function queryOriginationsMonthly(
   agreementType?: string,
 ): Promise<{ month: string; agreement_type: string; count: number }[]> {
   void snapDate;
-  let W = `CAST(_snapshot_date AS DATE) = DATE_ADD(CAST(agreement_started_date AS DATE), INTERVAL 1 DAY) AND fundable_receivable_flag = 1 AND agreement_started_date IS NOT NULL AND CAST(agreement_started_date AS DATE) BETWEEN @rangeStart AND @rangeEnd`;
+  // No fundable_receivable_flag filter — include all agreements with a start date (cancellations, non-fundable, etc.)
+  let W = `CAST(_snapshot_date AS DATE) = DATE_ADD(CAST(agreement_started_date AS DATE), INTERVAL 1 DAY) AND agreement_started_date IS NOT NULL AND CAST(agreement_started_date AS DATE) BETWEEN @rangeStart AND @rangeEnd`;
   if (book === "ar")       W += ` AND (assetco_receivable = 1 OR retained_receivable = 1)`;
   if (book === "assetco")  W += ` AND assetco_receivable = 1`;
   if (book === "retained") W += ` AND retained_receivable = 1`;
@@ -2600,7 +2606,7 @@ export async function queryIneligibleOriginationsDaily(
     WHERE CAST(_snapshot_date AS DATE) = DATE_ADD(CAST(agreement_started_date AS DATE), INTERVAL 1 DAY)
       AND fundable_receivable_flag = 1
       AND ineligible_flag = 1
-      AND CAST(agreement_started_date AS DATE) >= DATE_SUB(CURRENT_DATE(), INTERVAL @days DAY)
+      AND CAST(agreement_started_date AS DATE) >= GREATEST(DATE_SUB(CURRENT_DATE(), INTERVAL @days DAY), DATE '2026-01-31')
     GROUP BY agreement_started_date
     ORDER BY agreement_started_date
   `, { days });

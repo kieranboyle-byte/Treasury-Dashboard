@@ -43,20 +43,25 @@ export async function GET(request: NextRequest) {
   const manufacturer  = request.nextUrl.searchParams.get("manufacturer") || undefined;
   const agreementType = request.nextUrl.searchParams.get("agreementType") || undefined;
 
+  const settledRaw = request.nextUrl.searchParams.get("settled") ?? "all";
+  const safeSettled = (["all", "settled", "non-settled"] as const).includes(settledRaw as "all" | "settled" | "non-settled")
+    ? settledRaw as "all" | "settled" | "non-settled"
+    : "all";
+
   const safeFunder        = funder        ? funder.slice(0, 64)        : undefined;
   const safeDeviceType    = deviceType    ? deviceType.slice(0, 32)    : undefined;
   const safeManufacturer  = manufacturer  ? manufacturer.slice(0, 64)  : undefined;
   const safeAgreementType = agreementType ? agreementType.slice(0, 32) : undefined;
 
-  const cacheKey = `analytics:${date1}:${date2 ?? ""}:${population}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${safeAgreementType ?? ""}`;
+  const cacheKey = `analytics:${date1}:${date2 ?? ""}:${population}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${safeAgreementType ?? ""}:${safeSettled}`;
 
   try {
     const cached = getCached<PPRAnalyticsResponse>(cacheKey);
     if (cached) return NextResponse.json(cached, { headers: CACHE_HEADERS });
 
     const [snap1, snap2] = await Promise.all([
-      withRetry(() => queryPPRAnalytics(date1, population, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, safeAgreementType)),
-      date2 ? withRetry(() => queryPPRAnalytics(date2, population, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, safeAgreementType)) : Promise.resolve(undefined),
+      withRetry(() => queryPPRAnalytics(date1, population, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, safeAgreementType, safeSettled)),
+      date2 ? withRetry(() => queryPPRAnalytics(date2, population, book, safeFunder, effectiveBizTypes, safeDeviceType, safeManufacturer, safeAgreementType, safeSettled)) : Promise.resolve(undefined),
     ]);
 
     const response: PPRAnalyticsResponse = { date1: snap1, ...(snap2 ? { date2: snap2 } : {}) };
