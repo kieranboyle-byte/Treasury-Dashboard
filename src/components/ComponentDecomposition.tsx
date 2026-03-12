@@ -524,7 +524,7 @@ export default function ComponentDecomposition({
       {/* Detailed table with drill-down */}
       {filteredRows.length > 0 && (
         <div className="bg-slate-900 border border-slate-700 rounded-lg overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="min-w-[700px] w-full text-sm">
             <thead>
               <tr className="border-b border-slate-700">
                 <th className="text-xs text-slate-400 uppercase px-4 py-3 text-left font-semibold">Date</th>
@@ -587,7 +587,7 @@ export default function ComponentDecomposition({
             <span className="text-slate-500 text-xs">{showAssumptions ? "\u25B2" : "\u25BC"}</span>
           </button>
           {showAssumptions && (
-            <table className="w-full text-sm">
+            <table className="min-w-[700px] w-full text-sm">
               <thead>
                 <tr className="border-b border-slate-700">
                   <th className="text-xs text-slate-400 uppercase px-4 py-3 text-left font-semibold">Driver</th>

@@ -206,28 +206,27 @@ function DistChart({
   const barCursor = onBarClick ? "pointer" : undefined;
 
   if (layout === "vertical") {
+    const isMobile = typeof window !== "undefined" && window.innerWidth < 600;
+    const yAxisW = isMobile ? 100 : 170;
+    const marginLeft = isMobile ? 110 : 180;
     return (
-      <div className="overflow-x-auto">
-        <div style={{ minWidth: 420 }}>
-          <ResponsiveContainer width="100%" height={height}>
-            <BarChart data={data} layout="vertical" margin={{ left: 180, right: 16, top: 4, bottom: 4 }}>
-              <CartesianGrid horizontal={false} stroke="#334155" />
-              <XAxis type="number" tick={{ fill: "#94a3b8", fontSize: 10 }} tickFormatter={numFmt} />
-              <YAxis type="category" dataKey="band" tick={{ fill: "#cbd5e1", fontSize: 11 }} width={170} />
-              <Tooltip content={renderTooltip} />
-              {isComparison && <Legend wrapperStyle={{ fontSize: 11, color: "#94a3b8" }} />}
-              <Bar dataKey="date1" name={label1} fill={C1} radius={[0, 2, 2, 0]} maxBarSize={18} onClick={barClick1} cursor={barCursor}>
-                {!isComparison && colorFn && data.map((entry, i) => (
-                  <Cell key={i} fill={colorFn(String(entry.band), i)} />
-                ))}
-              </Bar>
-              {isComparison && (
-                <Bar dataKey="date2" name={label2} fill={C2} radius={[0, 2, 2, 0]} maxBarSize={18} onClick={barClick2} cursor={barCursor} />
-              )}
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+      <ResponsiveContainer width="100%" height={height}>
+        <BarChart data={data} layout="vertical" margin={{ left: marginLeft, right: 16, top: 4, bottom: 4 }}>
+          <CartesianGrid horizontal={false} stroke="#334155" />
+          <XAxis type="number" tick={{ fill: "#94a3b8", fontSize: 10 }} tickFormatter={numFmt} />
+          <YAxis type="category" dataKey="band" tick={{ fill: "#cbd5e1", fontSize: isMobile ? 9 : 11 }} width={yAxisW} />
+          <Tooltip content={renderTooltip} />
+          {isComparison && <Legend wrapperStyle={{ fontSize: 11, color: "#94a3b8" }} />}
+          <Bar dataKey="date1" name={label1} fill={C1} radius={[0, 2, 2, 0]} maxBarSize={18} onClick={barClick1} cursor={barCursor}>
+            {!isComparison && colorFn && data.map((entry, i) => (
+              <Cell key={i} fill={colorFn(String(entry.band), i)} />
+            ))}
+          </Bar>
+          {isComparison && (
+            <Bar dataKey="date2" name={label2} fill={C2} radius={[0, 2, 2, 0]} maxBarSize={18} onClick={barClick2} cursor={barCursor} />
+          )}
+        </BarChart>
+      </ResponsiveContainer>
     );
   }
 
