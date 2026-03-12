@@ -38,6 +38,7 @@ export default function BridgeTable({
     <div className="space-y-8">
       {/* Waterfall Table */}
       <div className="bg-slate-900 rounded-lg border border-slate-700 shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
         <table className="min-w-full divide-y divide-slate-700 text-sm">
           <thead className="bg-slate-800">
             <tr>
@@ -123,6 +124,7 @@ export default function BridgeTable({
             })}
           </tbody>
         </table>
+        </div>
       </div>
 
       {/* Counts Section */}

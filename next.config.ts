@@ -6,6 +6,13 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   headers: async () => [
     {
+      source: "/sw.js",
+      headers: [
+        { key: "Service-Worker-Allowed", value: "/" },
+        { key: "Cache-Control", value: "no-cache" },
+      ],
+    },
+    {
       source: "/(.*)",
       headers: [
         { key: "X-Content-Type-Options", value: "nosniff" },

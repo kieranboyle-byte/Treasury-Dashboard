@@ -144,7 +144,7 @@ export default function DrilldownModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div ref={focusTrapRef} role="dialog" aria-modal="true" aria-label={`Drilldown for covenant ${covenant}`} className="bg-slate-900 border border-slate-700 rounded-lg shadow-xl max-w-6xl w-full max-h-[90vh] flex flex-col">
+      <div ref={focusTrapRef} role="dialog" aria-modal="true" aria-label={`Drilldown for covenant ${covenant}`} className="bg-slate-900 border border-slate-700 rounded-lg shadow-xl max-w-6xl w-[calc(100vw-2rem)] max-h-[90vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700">
           <div>
@@ -184,13 +184,13 @@ export default function DrilldownModal({
                 <div className="flex items-center gap-2">
                   <button
                     onClick={handleExportCSV}
-                    className="px-4 py-2 text-sm font-medium text-white bg-green-700 rounded-md hover:bg-green-600 transition-colors"
+                    className="hidden sm:block px-4 py-2 text-sm font-medium text-white bg-green-700 rounded-md hover:bg-green-600 transition-colors"
                   >
                     Export CSV
                   </button>
                   <button
                     onClick={handleExportPPR}
-                    className="px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-600 transition-colors"
+                    className="hidden sm:block px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-600 transition-colors"
                   >
                     Export PPR
                   </button>

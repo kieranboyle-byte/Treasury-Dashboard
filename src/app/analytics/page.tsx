@@ -62,7 +62,7 @@ function ChartCard({ title, children, onExportPPR }: { title: string; children: 
         {onExportPPR && (
           <button
             onClick={onExportPPR}
-            className="text-xs px-2 py-1 font-medium text-white bg-blue-700 rounded hover:bg-blue-600 transition-colors shrink-0 ml-2"
+            className="hidden sm:block text-xs px-2 py-1 font-medium text-white bg-blue-700 rounded hover:bg-blue-600 transition-colors shrink-0 ml-2"
           >
             Export PPR
           </button>

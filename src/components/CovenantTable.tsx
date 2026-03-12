@@ -23,6 +23,7 @@ export default function CovenantTable({ rows, onRowClick }: CovenantTableProps) 
           Trends
         </Link>
       </div>
+      <div className="overflow-x-auto">
       <table className="min-w-full divide-y divide-slate-700">
         <thead className="bg-slate-800">
           <tr>
@@ -116,6 +117,7 @@ export default function CovenantTable({ rows, onRowClick }: CovenantTableProps) 
           })}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
