@@ -211,8 +211,8 @@ export default function ForecastPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2 justify-between">
+        <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-2xl font-bold text-white">Borrowing Base Forecast</h1>
           <button
             onClick={() => setShowSummary((v) => !v)}
@@ -240,7 +240,7 @@ export default function ForecastPage() {
         <button
           onClick={handleReforecast}
           disabled={isReforecasting}
-          className={`px-4 py-2 text-sm font-medium rounded-md transition-colors ${
+          className={`shrink-0 px-4 py-2 text-sm font-medium rounded-md transition-colors ${
             isReforecasting
               ? "bg-slate-700 text-slate-500 cursor-not-allowed"
               : "bg-amber-600 hover:bg-amber-500 text-white"
