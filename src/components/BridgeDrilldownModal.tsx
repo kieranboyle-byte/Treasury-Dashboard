@@ -494,13 +494,13 @@ export default function BridgeDrilldownModal({
               </button>
               <button
                 onClick={viewMode === "agreements" ? handleExportAgreementsCSV : handleExportSummaryCSV}
-                className="px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-600 transition-colors"
+                className="hidden sm:block px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 rounded-md hover:bg-emerald-600 transition-colors"
               >
                 Export CSV
               </button>
               <button
                 onClick={handleExportPPRCSV}
-                className="px-3 py-1.5 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-600 transition-colors"
+                className="hidden sm:block px-3 py-1.5 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-600 transition-colors"
               >
                 Export PPR
               </button>

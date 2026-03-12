@@ -457,7 +457,7 @@ export default function ComponentDecomposition({
               : null;
             exportModelCSV(filteredRows, predMap, trainingData);
           }}
-          className="ml-auto px-3 py-1.5 text-xs font-medium rounded-md bg-slate-800 border border-slate-600 text-slate-300 hover:bg-slate-700 hover:text-white transition-colors"
+          className="hidden sm:block ml-auto px-3 py-1.5 text-xs font-medium rounded-md bg-slate-800 border border-slate-600 text-slate-300 hover:bg-slate-700 hover:text-white transition-colors"
         >
           Export Model CSV
         </button>

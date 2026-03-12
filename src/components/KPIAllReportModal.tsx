@@ -70,7 +70,7 @@ export default function KPIAllReportModal({
             <button
               onClick={handleExportCSV}
               disabled={exporting}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-500 transition-colors disabled:opacity-50"
+              className="hidden sm:block px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-500 transition-colors disabled:opacity-50"
             >
               Export CSV
             </button>
