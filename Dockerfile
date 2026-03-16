@@ -17,6 +17,8 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 # Required for Cloud Run — binds to all interfaces so the load balancer can reach the container
 ENV HOSTNAME=0.0.0.0
+# GCS bucket for persisting forecast result across deployments
+ENV GCS_FORECAST_BUCKET=raylo-finance-quilam-ppr
 
 RUN addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
