@@ -2883,3 +2883,14 @@ function formatDate(val: unknown): string {
   }
   return String(val);
 }
+
+// ─── Staleness check ───────────────────────────────────────────────────────────
+
+export async function queryLatestSnapshotDate(): Promise<string> {
+  const sql = `
+    SELECT FORMAT_DATE('%Y-%m-%d', MAX(_snapshot_date)) AS latest_date
+    FROM ${PPR_TABLE}
+  `;
+  const rows = await runQuery<{ latest_date: string }>(sql);
+  return rows[0]?.latest_date ?? "";
+}

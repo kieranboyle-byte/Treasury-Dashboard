@@ -3,6 +3,7 @@ import { queryPPRAnalytics } from "@/lib/bigquery";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
 import { withRetry, formatApiError } from "@/lib/retry";
 import { PPRAnalyticsResponse } from "@/types";
+import { getLatestSnapshotDate } from "@/lib/data-provider";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -53,7 +54,8 @@ export async function GET(request: NextRequest) {
   const safeManufacturer  = manufacturer  ? manufacturer.slice(0, 64)  : undefined;
   const safeAgreementType = agreementType ? agreementType.slice(0, 32) : undefined;
 
-  const cacheKey = `analytics:${date1}:${date2 ?? ""}:${population}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${safeAgreementType ?? ""}:${safeSettled}`;
+  const latestDate = await getLatestSnapshotDate();
+  const cacheKey = `analytics:${date1}:${date2 ?? ""}:${population}:${book}:${safeFunder ?? ""}:${effectiveBizTypes?.join(",") ?? ""}:${safeDeviceType ?? ""}:${safeManufacturer ?? ""}:${safeAgreementType ?? ""}:${safeSettled}:${latestDate}`;
 
   try {
     const cached = getCached<PPRAnalyticsResponse>(cacheKey);

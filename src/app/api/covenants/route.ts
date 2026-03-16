@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCovenantData } from "@/lib/data-provider";
+import { getCovenantData, getLatestSnapshotDate } from "@/lib/data-provider";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
 import { withRetry, formatApiError } from "@/lib/retry";
 import { CovenantSnapshot } from "@/types";
@@ -8,7 +8,8 @@ export async function GET(request: NextRequest) {
   const parsed = parseInt(request.nextUrl.searchParams.get("days") ?? "20", 10);
   const days = Number.isNaN(parsed) ? 20 : parsed;
   const clampedDays = Math.min(Math.max(days, 1), 90);
-  const cacheKey = `cov:${clampedDays}`;
+  const latestDate = await getLatestSnapshotDate();
+  const cacheKey = `cov:${clampedDays}:${latestDate}`;
 
   try {
     const cached = getCached<CovenantSnapshot[]>(cacheKey);

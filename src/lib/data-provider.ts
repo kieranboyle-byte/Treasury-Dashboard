@@ -1,6 +1,19 @@
 import { CovenantSnapshot, BridgeRow, DrilldownResponse, KPIListingResponse, AgreementTimelineResponse, DataQualityRow, BridgeDrilldownResponse, ForecastTrainingDataResponse, ForecastRunResponse, BacktestResult, SearchFilters, SearchResponse } from "@/types";
+import { getCached, setCache } from "./cache";
 
 const isMockMode = () => process.env.MOCK_MODE === "true";
+
+const STALE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+export async function getLatestSnapshotDate(): Promise<string> {
+  if (isMockMode()) return "mock";
+  const cached = getCached<string>("latest-snapshot-date");
+  if (cached) return cached;
+  const { queryLatestSnapshotDate } = await import("./bigquery");
+  const date = await queryLatestSnapshotDate();
+  setCache("latest-snapshot-date", date, STALE_TTL_MS);
+  return date;
+}
 
 export async function getCovenantData(days: number): Promise<CovenantSnapshot[]> {
   if (isMockMode()) {

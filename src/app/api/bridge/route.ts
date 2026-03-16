@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBridgeData } from "@/lib/data-provider";
+import { getBridgeData, getLatestSnapshotDate } from "@/lib/data-provider";
 import { getCached, setCache, CACHE_HEADERS } from "@/lib/cache";
 import { withRetry, formatApiError } from "@/lib/retry";
 import { BridgeRow } from "@/types";
@@ -41,7 +41,8 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const cacheKey = `bridge:${date1}:${date2}`;
+  const latestDate = await getLatestSnapshotDate();
+  const cacheKey = `bridge:${date1}:${date2}:${latestDate}`;
 
   try {
     const cached = getCached<BridgeRow[]>(cacheKey);
