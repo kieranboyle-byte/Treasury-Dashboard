@@ -1474,28 +1474,30 @@ export async function queryQuilamDecomposition(days: number = 500): Promise<Fore
         SELECT
           snapshot_date,
           -- Originations: new agreements valued at principal_net_total_due (matches BB Bridge)
-          -- Filter on curr_started >= prev_snapshot_date mirrors the bridge's agreement_started_date >= @date1
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date
+          -- prev_agreement IS NULL guarantees the agreement is genuinely new to this snapshot.
+          -- No curr_started >= prev_snapshot_date filter — that caused under-counting when agreements
+          -- entered the snapshot with a start date earlier than the previous snapshot (data lag / backfill).
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL
                    THEN curr_principal ELSE 0 END) AS originations,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date) AS origination_count,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m'
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL) AS origination_count,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m'
                    THEN curr_principal ELSE 0 END) AS originations_12m,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_12m') AS origination_count_12m,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m'
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_12m') AS origination_count_12m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m'
                    THEN curr_principal ELSE 0 END) AS originations_24m,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_24m') AS origination_count_24m,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m'
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_24m') AS origination_count_24m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m'
                    THEN curr_principal ELSE 0 END) AS originations_36m,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'standard_36m') AS origination_count_36m,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling'
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'standard_36m') AS origination_count_36m,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling'
                    THEN curr_principal ELSE 0 END) AS originations_monthly_rolling,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monthly_rolling') AS origination_count_monthly_rolling,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor'
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monthly_rolling') AS origination_count_monthly_rolling,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor'
                    THEN curr_principal ELSE 0 END) AS originations_monitor,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype = 'monitor') AS origination_count_monitor,
-          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype LIKE 'standard%'
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype = 'monitor') AS origination_count_monitor,
+          SUM(CASE WHEN prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype LIKE 'standard%'
                    THEN curr_principal ELSE 0 END) AS originations_standard,
-          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_started >= prev_snapshot_date AND curr_vtype LIKE 'standard%') AS origination_count_standard,
+          COUNTIF(prev_agreement IS NULL AND curr_settled IS NULL AND curr_vtype LIKE 'standard%') AS origination_count_standard,
           CAST(0 AS FLOAT64) AS originations_secondary,
           CAST(0 AS INT64) AS origination_count_secondary,
 
